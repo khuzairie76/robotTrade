@@ -1,0 +1,422 @@
+2026-06-26 01:03:26,640 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 01:03:26,642 - INFO - Starting Trading Server on port 5000
+2026-06-26 01:03:26,642 - INFO - AI Model: deepseek-r1:7b via http://localhost:11434/v1
+2026-06-26 01:03:26,642 - INFO - Min confidence threshold: 0%
+2026-06-26 01:03:26,656 - INFO - [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://192.168.0.194:5000
+2026-06-26 01:03:26,656 - INFO - [33mPress CTRL+C to quit[0m
+2026-06-26 01:04:05,662 - INFO - Raw prices received: 100 bars
+2026-06-26 01:04:05,662 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:04:05,663 - INFO - Last bar (should be newest): [4028.62, 4030.45, 4026.78, 4029.79]
+2026-06-26 01:04:05,663 - INFO - Last bar close: 4029.79
+2026-06-26 01:04:05,680 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:04:19,630 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:04:19,639 - INFO - AI raw response: 
+2026-06-26 01:04:19,639 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:04:19,640 - INFO - Falling back to rule-based signal
+2026-06-26 01:04:19,640 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:04:19,640 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:04:19,640 - INFO - 127.0.0.1 - - [26/Jun/2026 01:04:19] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:05:43,835 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:05:43,836 - INFO - 127.0.0.1 - - [26/Jun/2026 01:05:43] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:05:43,839 - INFO - Raw prices received: 100 bars
+2026-06-26 01:05:43,839 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:05:43,839 - INFO - Last bar (should be newest): [4028.62, 4031.09, 4026.78, 4030.02]
+2026-06-26 01:05:43,839 - INFO - Last bar close: 4030.02
+2026-06-26 01:05:43,846 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:05:47,067 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:05:47,068 - INFO - AI raw response: 
+2026-06-26 01:05:47,068 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:05:47,068 - INFO - Falling back to rule-based signal
+2026-06-26 01:05:47,068 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:05:47,068 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:05:47,069 - INFO - 127.0.0.1 - - [26/Jun/2026 01:05:47] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:09:58,161 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:09:58,161 - INFO - 127.0.0.1 - - [26/Jun/2026 01:09:58] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:09:58,163 - INFO - Raw prices received: 100 bars
+2026-06-26 01:09:58,163 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:09:58,163 - INFO - Last bar (should be newest): [4028.62, 4032.3, 4026.78, 4030.4]
+2026-06-26 01:09:58,164 - INFO - Last bar close: 4030.4
+2026-06-26 01:09:58,170 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:10:01,373 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:10:01,373 - INFO - AI raw response: 
+2026-06-26 01:10:01,374 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:10:01,374 - INFO - Falling back to rule-based signal
+2026-06-26 01:10:01,374 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:10:01,374 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:10:01,374 - INFO - 127.0.0.1 - - [26/Jun/2026 01:10:01] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:12:38,112 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:12:38,112 - INFO - 127.0.0.1 - - [26/Jun/2026 01:12:38] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:12:38,115 - INFO - Raw prices received: 100 bars
+2026-06-26 01:12:38,115 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:12:38,115 - INFO - Last bar (should be newest): [4028.62, 4032.3, 4026.78, 4029.37]
+2026-06-26 01:12:38,115 - INFO - Last bar close: 4029.37
+2026-06-26 01:12:38,122 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:12:41,333 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:12:41,333 - INFO - AI raw response: 
+2026-06-26 01:12:41,334 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:12:41,334 - INFO - Falling back to rule-based signal
+2026-06-26 01:12:41,334 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:12:41,334 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:12:41,334 - INFO - 127.0.0.1 - - [26/Jun/2026 01:12:41] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:16:04,318 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 01:16:04,319 - INFO - Starting Trading Server on port 5000
+2026-06-26 01:16:04,319 - INFO - AI Model: deepseek-r1:7b via http://localhost:11434/v1
+2026-06-26 01:16:04,320 - INFO - Min confidence threshold: 0%
+2026-06-26 01:16:04,331 - INFO - [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://192.168.0.194:5000
+2026-06-26 01:16:04,331 - INFO - [33mPress CTRL+C to quit[0m
+2026-06-26 01:17:37,531 - INFO - Raw prices received: 100 bars
+2026-06-26 01:17:37,531 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:17:37,531 - INFO - Last bar (should be newest): [4028.62, 4033.02, 4026.78, 4030.31]
+2026-06-26 01:17:37,531 - INFO - Last bar close: 4030.31
+2026-06-26 01:17:37,541 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:17:48,579 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:17:48,586 - INFO - AI raw response (first 200 chars): 
+2026-06-26 01:17:48,586 - INFO - Extracted JSON: 
+2026-06-26 01:17:48,586 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:17:48,586 - INFO - Falling back to rule-based signal
+2026-06-26 01:17:48,586 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:17:48,586 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:17:48,587 - INFO - 127.0.0.1 - - [26/Jun/2026 01:17:48] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:21:16,772 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:21:16,773 - INFO - 127.0.0.1 - - [26/Jun/2026 01:21:16] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:21:16,775 - INFO - Raw prices received: 100 bars
+2026-06-26 01:21:16,775 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:21:16,775 - INFO - Last bar (should be newest): [4028.62, 4033.02, 4026.78, 4031.14]
+2026-06-26 01:21:16,775 - INFO - Last bar close: 4031.14
+2026-06-26 01:21:16,783 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:21:24,561 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:21:24,562 - INFO - AI raw response (first 200 chars): ```json
+{
+  "action": "SELL",
+  "confidence": 75,
+  "reasoning": "The current price is near recent support levels and multiple indicators such as RSI(14), MACD, SMA20, and SMA50 are pointing towards a
+2026-06-26 01:21:24,562 - INFO - Extracted JSON: {
+  "action": "SELL",
+  "confidence": 75,
+  "reasoning": "The current price is near recent support levels and multiple indicators such as RSI(14), MACD, SMA20, and SMA50 are pointing towards a bearish
+2026-06-26 01:21:24,562 - ERROR - Failed to parse AI JSON response: Expecting value: line 5 column 21 (char 230) | raw: {
+  "action": "SELL",
+  "confidence": 75,
+  "reasoning": "The current price is near recent support levels and multiple indicators such as RSI(14), MACD, SMA20, and SMA50 are pointing towards a bearish trend.",
+  "risk_assessment":
+2026-06-26 01:21:24,563 - INFO - Falling back to rule-based signal
+2026-06-26 01:21:24,563 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:21:24,563 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:21:24,563 - INFO - 127.0.0.1 - - [26/Jun/2026 01:21:24] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:22:35,749 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:22:35,749 - INFO - 127.0.0.1 - - [26/Jun/2026 01:22:35] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:22:35,751 - INFO - Raw prices received: 100 bars
+2026-06-26 01:22:35,752 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:22:35,752 - INFO - Last bar (should be newest): [4028.62, 4033.02, 4026.78, 4031.83]
+2026-06-26 01:22:35,752 - INFO - Last bar close: 4031.83
+2026-06-26 01:22:35,758 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:22:43,556 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:22:43,556 - INFO - AI raw response (first 200 chars): 
+2026-06-26 01:22:43,557 - INFO - Extracted JSON: 
+2026-06-26 01:22:43,557 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:22:43,557 - INFO - Falling back to rule-based signal
+2026-06-26 01:22:43,557 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:22:43,557 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:22:43,557 - INFO - 127.0.0.1 - - [26/Jun/2026 01:22:43] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:25:36,898 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:25:36,899 - INFO - 127.0.0.1 - - [26/Jun/2026 01:25:36] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:25:36,901 - INFO - Raw prices received: 100 bars
+2026-06-26 01:25:36,901 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:25:36,901 - INFO - Last bar (should be newest): [4028.62, 4033.02, 4026.78, 4031.63]
+2026-06-26 01:25:36,902 - INFO - Last bar close: 4031.63
+2026-06-26 01:25:36,908 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:25:44,692 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:25:44,692 - INFO - AI raw response (first 200 chars): 
+2026-06-26 01:25:44,692 - INFO - Extracted JSON: 
+2026-06-26 01:25:44,692 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:25:44,693 - INFO - Falling back to rule-based signal
+2026-06-26 01:25:44,693 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:25:44,693 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:25:44,693 - INFO - 127.0.0.1 - - [26/Jun/2026 01:25:44] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:26:48,353 - INFO - 127.0.0.1 - - [26/Jun/2026 01:26:48] "[33mPOST /api/admin/force HTTP/1.1[0m" 404 -
+2026-06-26 01:26:57,735 - INFO - 127.0.0.1 - - [26/Jun/2026 01:26:57] "[33mPOST /api/admin/force HTTP/1.1[0m" 404 -
+2026-06-26 01:27:58,059 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:27:58,060 - INFO - 127.0.0.1 - - [26/Jun/2026 01:27:58] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:28:27,889 - INFO - 127.0.0.1 - - [26/Jun/2026 01:28:27] "[33mGET /api/admin/force HTTP/1.1[0m" 404 -
+2026-06-26 01:29:02,338 - INFO - 127.0.0.1 - - [26/Jun/2026 01:29:02] "[33mGET /api/admin/force HTTP/1.1[0m" 404 -
+2026-06-26 01:30:36,237 - INFO - Raw prices received: 100 bars
+2026-06-26 01:30:36,237 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:30:36,237 - INFO - Last bar (should be newest): [4028.62, 4035.81, 4026.78, 4033.5]
+2026-06-26 01:30:36,237 - INFO - Last bar close: 4033.5
+2026-06-26 01:30:36,243 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:30:46,419 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:30:46,420 - INFO - AI raw response (first 200 chars): 
+2026-06-26 01:30:46,420 - INFO - Extracted JSON: 
+2026-06-26 01:30:46,420 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:30:46,420 - INFO - Falling back to rule-based signal
+2026-06-26 01:30:46,420 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:30:46,420 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:30:46,420 - INFO - 127.0.0.1 - - [26/Jun/2026 01:30:46] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:31:34,206 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:31:34,207 - INFO - 127.0.0.1 - - [26/Jun/2026 01:31:34] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:31:34,281 - INFO - 127.0.0.1 - - [26/Jun/2026 01:31:34] "[33mGET /api/admin/force HTTP/1.1[0m" 404 -
+2026-06-26 01:31:34,388 - INFO - 127.0.0.1 - - [26/Jun/2026 01:31:34] "[33mPOST /api/admin/force HTTP/1.1[0m" 404 -
+2026-06-26 01:33:26,775 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:33:26,776 - INFO - 127.0.0.1 - - [26/Jun/2026 01:33:26] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:34:40,166 - INFO - 127.0.0.1 - - [26/Jun/2026 01:34:40] "[33mGET /api/admin/force HTTP/1.1[0m" 404 -
+2026-06-26 01:34:46,301 - INFO - 127.0.0.1 - - [26/Jun/2026 01:34:46] "[33mGET /api/admin/force HTTP/1.1[0m" 404 -
+2026-06-26 01:35:01,009 - INFO - 127.0.0.1 - - [26/Jun/2026 01:35:01] "[33mGET /api/admin/force HTTP/1.1[0m" 404 -
+2026-06-26 01:35:37,639 - INFO - Raw prices received: 100 bars
+2026-06-26 01:35:37,639 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:35:37,639 - INFO - Last bar (should be newest): [4028.62, 4035.81, 4026.78, 4032.46]
+2026-06-26 01:35:37,639 - INFO - Last bar close: 4032.46
+2026-06-26 01:35:37,645 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:35:48,002 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:35:48,003 - INFO - AI raw response (first 200 chars): ```json
+{
+  "action": "SELL",
+  "confidence": 75,
+  "reasoning": "The current price is
+2026-06-26 01:35:48,003 - INFO - Extracted JSON: {
+  "action": "SELL",
+  "confidence": 75,
+  "reasoning": "The current price is
+2026-06-26 01:35:48,003 - ERROR - Failed to parse AI JSON response: Unterminated string starting at: line 4 column 16 (char 57) | raw: {
+  "action": "SELL",
+  "confidence": 75,
+  "reasoning": "The current price is
+2026-06-26 01:35:48,003 - INFO - Falling back to rule-based signal
+2026-06-26 01:35:48,003 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:35:48,003 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:35:48,004 - INFO - 127.0.0.1 - - [26/Jun/2026 01:35:48] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:38:36,697 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 01:38:36,699 - INFO - Starting Trading Server on port 5000
+2026-06-26 01:38:36,699 - INFO - AI Model: deepseek-r1:7b via http://localhost:11434/v1
+2026-06-26 01:38:36,699 - INFO - Min confidence threshold: 0%
+2026-06-26 01:38:36,726 - INFO - [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://192.168.0.194:5000
+2026-06-26 01:38:36,727 - INFO - [33mPress CTRL+C to quit[0m
+2026-06-26 01:38:55,077 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:38:55,084 - INFO - 127.0.0.1 - - [26/Jun/2026 01:38:55] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:40:37,215 - INFO - Raw prices received: 100 bars
+2026-06-26 01:40:37,215 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:40:37,216 - INFO - Last bar (should be newest): [4028.62, 4035.81, 4026.78, 4033.96]
+2026-06-26 01:40:37,216 - INFO - Last bar close: 4033.96
+2026-06-26 01:40:37,225 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:40:42,783 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:40:42,783 - INFO - AI raw response: 
+2026-06-26 01:40:42,784 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:40:42,784 - INFO - Falling back to rule-based signal
+2026-06-26 01:40:42,784 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:40:42,784 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:40:42,784 - INFO - 127.0.0.1 - - [26/Jun/2026 01:40:42] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:41:20,961 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 01:41:20,963 - INFO - Starting Trading Server on port 5000
+2026-06-26 01:41:20,963 - INFO - AI Model: deepseek-r1:7b via http://localhost:11434/v1
+2026-06-26 01:41:20,963 - INFO - Min confidence threshold: 0%
+2026-06-26 01:41:20,974 - INFO - [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://192.168.0.194:5000
+2026-06-26 01:41:20,974 - INFO - [33mPress CTRL+C to quit[0m
+2026-06-26 01:52:39,444 - INFO - 127.0.0.1 - - [26/Jun/2026 01:52:39] "GET /api/admin/force?enable=true&max_volume=0.1 HTTP/1.1" 200 -
+2026-06-26 01:54:08,824 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:54:08,833 - INFO - 127.0.0.1 - - [26/Jun/2026 01:54:08] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:54:08,835 - INFO - Raw prices received: 100 bars
+2026-06-26 01:54:08,835 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:54:08,835 - INFO - Last bar (should be newest): [4028.62, 4035.86, 4026.78, 4033.6]
+2026-06-26 01:54:08,835 - INFO - Last bar close: 4033.6
+2026-06-26 01:54:08,843 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:54:12,043 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:54:12,044 - INFO - Full response object: ChatCompletion(id='chatcmpl-787', choices=[Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I need to analyze the given market data for XAUUSD and determine whether to suggest BUY, SELL, or HOLD. Let me go through each indicator step by step.\n\nFirst, the current price is $4157.93. The short-term trend is DOWN, which suggests that in the recent period, the price has been decreasing. That's a bearish sign.\n\nLooking at the RSI(14), it's 41.03. RSI stands for Relative Strength Index, and a reading below 50 usually indicates momentum downward, so that supports the downtrend.\n\nThe MACD indicator shows a value of -3.34 with a signal line of -2.04. The MACD is negative here, which means it's below its signal line, indicating a bearish trend. Additionally, since both are negative, this might suggest ongoing weakness.\n\nNow, the SMA10 is 4157."))], created=1782410052, model='deepseek-r1:7b', object='chat.completion', moderation=None, service_tier=None, system_fingerprint='fp_ollama', usage=CompletionUsage(completion_tokens=200, prompt_tokens=266, total_tokens=466, completion_tokens_details=None, prompt_tokens_details=None))
+2026-06-26 01:54:12,045 - INFO - Response choices: [Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I need to analyze the given market data for XAUUSD and determine whether to suggest BUY, SELL, or HOLD. Let me go through each indicator step by step.\n\nFirst, the current price is $4157.93. The short-term trend is DOWN, which suggests that in the recent period, the price has been decreasing. That's a bearish sign.\n\nLooking at the RSI(14), it's 41.03. RSI stands for Relative Strength Index, and a reading below 50 usually indicates momentum downward, so that supports the downtrend.\n\nThe MACD indicator shows a value of -3.34 with a signal line of -2.04. The MACD is negative here, which means it's below its signal line, indicating a bearish trend. Additionally, since both are negative, this might suggest ongoing weakness.\n\nNow, the SMA10 is 4157."))]
+2026-06-26 01:54:12,045 - INFO - Message object: ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I need to analyze the given market data for XAUUSD and determine whether to suggest BUY, SELL, or HOLD. Let me go through each indicator step by step.\n\nFirst, the current price is $4157.93. The short-term trend is DOWN, which suggests that in the recent period, the price has been decreasing. That's a bearish sign.\n\nLooking at the RSI(14), it's 41.03. RSI stands for Relative Strength Index, and a reading below 50 usually indicates momentum downward, so that supports the downtrend.\n\nThe MACD indicator shows a value of -3.34 with a signal line of -2.04. The MACD is negative here, which means it's below its signal line, indicating a bearish trend. Additionally, since both are negative, this might suggest ongoing weakness.\n\nNow, the SMA10 is 4157.")
+2026-06-26 01:54:12,045 - INFO - Message content type: <class 'str'>
+2026-06-26 01:54:12,045 - INFO - AI raw response length: 0 chars, content: 
+2026-06-26 01:54:12,045 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:54:12,045 - INFO - Falling back to rule-based signal
+2026-06-26 01:54:12,045 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:54:12,046 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:54:12,046 - INFO - 127.0.0.1 - - [26/Jun/2026 01:54:12] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:54:50,610 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:54:50,611 - INFO - 127.0.0.1 - - [26/Jun/2026 01:54:50] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 01:54:50,613 - INFO - Raw prices received: 100 bars
+2026-06-26 01:54:50,613 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:54:50,613 - INFO - Last bar (should be newest): [4028.62, 4035.86, 4026.78, 4033.68]
+2026-06-26 01:54:50,614 - INFO - Last bar close: 4033.68
+2026-06-26 01:54:50,620 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:54:53,815 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:54:53,815 - INFO - Full response object: ChatCompletion(id='chatcmpl-330', choices=[Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a buy, sell, hold, or maybe just assess risk without giving a trade signal. Let me go through each indicator step by step.\n\nFirst, the current price is 4157.93. The short-term trend is DOWN, which suggests that in the recent period, the price has been decreasing. That's a bearish sign overall.\n\nLooking at the RSI(14), it's at 41.03. RSI stands for Relative Strength Index, and a reading below 50 usually indicates momentum is weak or possibly bearish. So that supports the trend being down.\n\nThe MACD indicator shows a value of -3.34 with a signal line of -2.04. The MACD line is below the signal line, which typically means selling pressure is stronger than buying pressure. Negative values also suggest a bearish"))], created=1782410093, model='deepseek-r1:7b', object='chat.completion', moderation=None, service_tier=None, system_fingerprint='fp_ollama', usage=CompletionUsage(completion_tokens=200, prompt_tokens=266, total_tokens=466, completion_tokens_details=None, prompt_tokens_details=None))
+2026-06-26 01:54:53,816 - INFO - Response choices: [Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a buy, sell, hold, or maybe just assess risk without giving a trade signal. Let me go through each indicator step by step.\n\nFirst, the current price is 4157.93. The short-term trend is DOWN, which suggests that in the recent period, the price has been decreasing. That's a bearish sign overall.\n\nLooking at the RSI(14), it's at 41.03. RSI stands for Relative Strength Index, and a reading below 50 usually indicates momentum is weak or possibly bearish. So that supports the trend being down.\n\nThe MACD indicator shows a value of -3.34 with a signal line of -2.04. The MACD line is below the signal line, which typically means selling pressure is stronger than buying pressure. Negative values also suggest a bearish"))]
+2026-06-26 01:54:53,816 - INFO - Message object: ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a buy, sell, hold, or maybe just assess risk without giving a trade signal. Let me go through each indicator step by step.\n\nFirst, the current price is 4157.93. The short-term trend is DOWN, which suggests that in the recent period, the price has been decreasing. That's a bearish sign overall.\n\nLooking at the RSI(14), it's at 41.03. RSI stands for Relative Strength Index, and a reading below 50 usually indicates momentum is weak or possibly bearish. So that supports the trend being down.\n\nThe MACD indicator shows a value of -3.34 with a signal line of -2.04. The MACD line is below the signal line, which typically means selling pressure is stronger than buying pressure. Negative values also suggest a bearish")
+2026-06-26 01:54:53,816 - INFO - Message content type: <class 'str'>
+2026-06-26 01:54:53,816 - INFO - AI raw response length: 0 chars, content: 
+2026-06-26 01:54:53,816 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:54:53,816 - INFO - Falling back to rule-based signal
+2026-06-26 01:54:53,816 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:54:53,816 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:54:53,817 - INFO - 127.0.0.1 - - [26/Jun/2026 01:54:53] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 01:59:50,083 - INFO - Raw prices received: 100 bars
+2026-06-26 01:59:50,083 - INFO - First bar (should be oldest): [4147.43, 4163.06, 4147.43, 4157.93]
+2026-06-26 01:59:50,083 - INFO - Last bar (should be newest): [4028.62, 4036.67, 4026.78, 4034.37]
+2026-06-26 01:59:50,083 - INFO - Last bar close: 4034.37
+2026-06-26 01:59:50,090 - INFO - Analysis for XAUUSD @ 4157.93 | RSI: 41.03 | MACD: -3.34 | Trend: DOWN
+2026-06-26 01:59:55,628 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 01:59:55,629 - INFO - Full response object: ChatCompletion(id='chatcmpl-578', choices=[Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to figure out whether to buy, sell, or hold for XAUUSD based on the given data. Let me go through each indicator and see what they're telling me.\n\nFirst, the current price is 4157.93. The short-term trend is DOWN, which suggests that in the recent period, the price has been decreasing. That's a bearish sign.\n\nLooking at the RSI(14), it's at 41.03. RSI stands for Relative Strength Index, and a reading below 50 usually indicates momentum downward, so that supports the downtrend view.\n\nThe MACD is -3.34 with a signal of -2.04. The MACD line is above the signal line but both are negative, which means the momentum is bearish. If they were positive and diverging, it might be different, but here it's negative.\n\nSMA10 is 4"))], created=1782410395, model='deepseek-r1:7b', object='chat.completion', moderation=None, service_tier=None, system_fingerprint='fp_ollama', usage=CompletionUsage(completion_tokens=200, prompt_tokens=266, total_tokens=466, completion_tokens_details=None, prompt_tokens_details=None))
+2026-06-26 01:59:55,629 - INFO - Response choices: [Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to figure out whether to buy, sell, or hold for XAUUSD based on the given data. Let me go through each indicator and see what they're telling me.\n\nFirst, the current price is 4157.93. The short-term trend is DOWN, which suggests that in the recent period, the price has been decreasing. That's a bearish sign.\n\nLooking at the RSI(14), it's at 41.03. RSI stands for Relative Strength Index, and a reading below 50 usually indicates momentum downward, so that supports the downtrend view.\n\nThe MACD is -3.34 with a signal of -2.04. The MACD line is above the signal line but both are negative, which means the momentum is bearish. If they were positive and diverging, it might be different, but here it's negative.\n\nSMA10 is 4"))]
+2026-06-26 01:59:55,629 - INFO - Message object: ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to figure out whether to buy, sell, or hold for XAUUSD based on the given data. Let me go through each indicator and see what they're telling me.\n\nFirst, the current price is 4157.93. The short-term trend is DOWN, which suggests that in the recent period, the price has been decreasing. That's a bearish sign.\n\nLooking at the RSI(14), it's at 41.03. RSI stands for Relative Strength Index, and a reading below 50 usually indicates momentum downward, so that supports the downtrend view.\n\nThe MACD is -3.34 with a signal of -2.04. The MACD line is above the signal line but both are negative, which means the momentum is bearish. If they were positive and diverging, it might be different, but here it's negative.\n\nSMA10 is 4")
+2026-06-26 01:59:55,629 - INFO - Message content type: <class 'str'>
+2026-06-26 01:59:55,629 - INFO - AI raw response length: 0 chars, content: 
+2026-06-26 01:59:55,629 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 01:59:55,629 - INFO - Falling back to rule-based signal
+2026-06-26 01:59:55,629 - INFO - Default signal scores — BUY: 1 | SELL: 2
+2026-06-26 01:59:55,630 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 01:59:55,630 - INFO - 127.0.0.1 - - [26/Jun/2026 01:59:55] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 02:01:26,577 - INFO - 127.0.0.1 - - [26/Jun/2026 02:01:26] "GET /api/admin/force HTTP/1.1" 200 -
+2026-06-26 02:01:33,196 - INFO - 127.0.0.1 - - [26/Jun/2026 02:01:33] "GET /api/admin/force HTTP/1.1" 200 -
+2026-06-26 02:01:42,296 - INFO - 127.0.0.1 - - [26/Jun/2026 02:01:42] "GET /api/admin/force HTTP/1.1" 200 -
+2026-06-26 02:01:53,817 - INFO - 127.0.0.1 - - [26/Jun/2026 02:01:53] "GET /api/admin/force HTTP/1.1" 200 -
+2026-06-26 02:02:16,093 - INFO - 127.0.0.1 - - [26/Jun/2026 02:02:16] "GET /api/admin/force HTTP/1.1" 200 -
+2026-06-26 02:02:22,966 - INFO - 127.0.0.1 - - [26/Jun/2026 02:02:22] "GET /api/admin/force HTTP/1.1" 200 -
+2026-06-26 02:04:17,260 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:04:17,261 - INFO - 127.0.0.1 - - [26/Jun/2026 02:04:17] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 02:04:17,262 - INFO - Raw prices received: 100 bars
+2026-06-26 02:04:17,262 - INFO - First bar (should be oldest): [4158.01, 4178.45, 4155.23, 4169.0]
+2026-06-26 02:04:17,263 - INFO - Last bar (should be newest): [4034.7, 4035.26, 4027.68, 4029.23]
+2026-06-26 02:04:17,263 - INFO - Last bar close: 4029.23
+2026-06-26 02:04:17,270 - INFO - Analysis for XAUUSD @ 4169.0 | RSI: 44.41 | MACD: -3.17 | Trend: UP
+2026-06-26 02:04:20,590 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:04:20,591 - INFO - Full response object: ChatCompletion(id='chatcmpl-794', choices=[Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze this forex data for XAUUSD and figure out whether to buy, sell, hold, or assess risk. Let me go through each piece of information step by step.\n\nFirst, the current price is $4169. The time frame is H1, which means hourly data. The short-term trend is UP, so that's a positive sign. But I should look at other indicators too to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 30 usually indicates oversold, which might mean buying opportunity. So this is on the lower side but not extremely low yet.\n\nNext, MACD: -3.17 with Signal: -1.71. The MACD line is above the signal line? Wait, no, both are negative here. Typically, a positive divergence would be a buy signal, but since"))], created=1782410660, model='deepseek-r1:7b', object='chat.completion', moderation=None, service_tier=None, system_fingerprint='fp_ollama', usage=CompletionUsage(completion_tokens=200, prompt_tokens=266, total_tokens=466, completion_tokens_details=None, prompt_tokens_details=None))
+2026-06-26 02:04:20,591 - INFO - Response choices: [Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze this forex data for XAUUSD and figure out whether to buy, sell, hold, or assess risk. Let me go through each piece of information step by step.\n\nFirst, the current price is $4169. The time frame is H1, which means hourly data. The short-term trend is UP, so that's a positive sign. But I should look at other indicators too to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 30 usually indicates oversold, which might mean buying opportunity. So this is on the lower side but not extremely low yet.\n\nNext, MACD: -3.17 with Signal: -1.71. The MACD line is above the signal line? Wait, no, both are negative here. Typically, a positive divergence would be a buy signal, but since"))]
+2026-06-26 02:04:20,591 - INFO - Message object: ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze this forex data for XAUUSD and figure out whether to buy, sell, hold, or assess risk. Let me go through each piece of information step by step.\n\nFirst, the current price is $4169. The time frame is H1, which means hourly data. The short-term trend is UP, so that's a positive sign. But I should look at other indicators too to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 30 usually indicates oversold, which might mean buying opportunity. So this is on the lower side but not extremely low yet.\n\nNext, MACD: -3.17 with Signal: -1.71. The MACD line is above the signal line? Wait, no, both are negative here. Typically, a positive divergence would be a buy signal, but since")
+2026-06-26 02:04:20,592 - INFO - Message content type: <class 'str'>
+2026-06-26 02:04:20,592 - INFO - AI raw response length: 0 chars, content: 
+2026-06-26 02:04:20,592 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 02:04:20,592 - INFO - Falling back to rule-based signal
+2026-06-26 02:04:20,592 - INFO - Default signal scores — BUY: 2 | SELL: 1
+2026-06-26 02:04:20,592 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 02:04:20,592 - INFO - 127.0.0.1 - - [26/Jun/2026 02:04:20] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 02:09:16,073 - INFO - Raw prices received: 100 bars
+2026-06-26 02:09:16,073 - INFO - First bar (should be oldest): [4158.01, 4178.45, 4155.23, 4169.0]
+2026-06-26 02:09:16,073 - INFO - Last bar (should be newest): [4034.7, 4035.26, 4025.9, 4031.38]
+2026-06-26 02:09:16,073 - INFO - Last bar close: 4031.38
+2026-06-26 02:09:16,079 - INFO - Analysis for XAUUSD @ 4169.0 | RSI: 44.41 | MACD: -3.17 | Trend: UP
+2026-06-26 02:09:21,533 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:09:21,534 - INFO - Full response object: ChatCompletion(id='chatcmpl-990', choices=[Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169.0. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a reversal. So, this could support a BUY as the price might start to rise again.\n\nNext, the MACD indicator shows a value of -3.17 with a signal line at -1.71. The MACD line is above the signal line but both are negative."))], created=1782410961, model='deepseek-r1:7b', object='chat.completion', moderation=None, service_tier=None, system_fingerprint='fp_ollama', usage=CompletionUsage(completion_tokens=200, prompt_tokens=266, total_tokens=466, completion_tokens_details=None, prompt_tokens_details=None))
+2026-06-26 02:09:21,534 - INFO - Response choices: [Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169.0. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a reversal. So, this could support a BUY as the price might start to rise again.\n\nNext, the MACD indicator shows a value of -3.17 with a signal line at -1.71. The MACD line is above the signal line but both are negative."))]
+2026-06-26 02:09:21,534 - INFO - Message object: ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169.0. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a reversal. So, this could support a BUY as the price might start to rise again.\n\nNext, the MACD indicator shows a value of -3.17 with a signal line at -1.71. The MACD line is above the signal line but both are negative.")
+2026-06-26 02:09:21,534 - INFO - Message content type: <class 'str'>
+2026-06-26 02:09:21,534 - INFO - AI raw response length: 0 chars, content: 
+2026-06-26 02:09:21,534 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 02:09:21,534 - INFO - Falling back to rule-based signal
+2026-06-26 02:09:21,534 - INFO - Default signal scores — BUY: 2 | SELL: 1
+2026-06-26 02:09:21,535 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 02:09:21,535 - INFO - 127.0.0.1 - - [26/Jun/2026 02:09:21] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 02:10:35,683 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 02:10:35,685 - INFO - Starting Trading Server on port 5000
+2026-06-26 02:10:35,685 - INFO - AI Model: deepseek-r1:7b via http://localhost:11434/v1
+2026-06-26 02:10:35,685 - INFO - Min confidence threshold: 0%
+2026-06-26 02:10:35,696 - INFO - [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://192.168.0.194:5000
+2026-06-26 02:10:35,696 - INFO - [33mPress CTRL+C to quit[0m
+2026-06-26 02:10:55,208 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:10:55,209 - INFO - 127.0.0.1 - - [26/Jun/2026 02:10:55] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 02:10:55,213 - INFO - Raw prices received: 100 bars
+2026-06-26 02:10:55,213 - INFO - First bar (should be oldest): [4158.01, 4178.45, 4155.23, 4169.0]
+2026-06-26 02:10:55,213 - INFO - Last bar (should be newest): [4034.7, 4035.26, 4025.9, 4030.72]
+2026-06-26 02:10:55,213 - INFO - Last bar close: 4030.72
+2026-06-26 02:10:55,222 - INFO - Analysis for XAUUSD @ 4169.0 | RSI: 44.41 | MACD: -3.17 | Trend: UP
+2026-06-26 02:10:58,530 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:10:58,531 - INFO - Full response object: ChatCompletion(id='chatcmpl-787', choices=[Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a bounce back up. So this could support a BUY signal.\n\nNext, the MACD indicator shows a value of -3.17 with a Signal line at -1.71. The MACD line is above the signal line but both are negative. Typically, when the MACD rises above"))], created=1782411058, model='deepseek-r1:7b', object='chat.completion', moderation=None, service_tier=None, system_fingerprint='fp_ollama', usage=CompletionUsage(completion_tokens=200, prompt_tokens=266, total_tokens=466, completion_tokens_details=None, prompt_tokens_details=None))
+2026-06-26 02:10:58,531 - INFO - Response choices: [Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a bounce back up. So this could support a BUY signal.\n\nNext, the MACD indicator shows a value of -3.17 with a Signal line at -1.71. The MACD line is above the signal line but both are negative. Typically, when the MACD rises above"))]
+2026-06-26 02:10:58,531 - INFO - Message object: ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a bounce back up. So this could support a BUY signal.\n\nNext, the MACD indicator shows a value of -3.17 with a Signal line at -1.71. The MACD line is above the signal line but both are negative. Typically, when the MACD rises above")
+2026-06-26 02:10:58,531 - INFO - Message content type: <class 'str'>
+2026-06-26 02:10:58,532 - INFO - AI raw response length: 0 chars, content: 
+2026-06-26 02:10:58,532 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 02:10:58,532 - INFO - Falling back to rule-based signal
+2026-06-26 02:10:58,532 - INFO - Default signal scores — BUY: 2 | SELL: 1
+2026-06-26 02:10:58,532 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 02:10:58,532 - INFO - 127.0.0.1 - - [26/Jun/2026 02:10:58] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 02:11:51,726 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:11:51,727 - INFO - 127.0.0.1 - - [26/Jun/2026 02:11:51] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 02:11:51,729 - INFO - Raw prices received: 100 bars
+2026-06-26 02:11:51,729 - INFO - First bar (should be oldest): [4158.01, 4178.45, 4155.23, 4169.0]
+2026-06-26 02:11:51,729 - INFO - Last bar (should be newest): [4034.7, 4035.26, 4025.9, 4033.67]
+2026-06-26 02:11:51,730 - INFO - Last bar close: 4033.67
+2026-06-26 02:11:51,737 - INFO - Analysis for XAUUSD @ 4169.0 | RSI: 44.41 | MACD: -3.17 | Trend: UP
+2026-06-26 02:11:54,970 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:11:54,970 - INFO - Full response object: ChatCompletion(id='chatcmpl-163', choices=[Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a bounce back up. So this could support a BUY signal.\n\nNext, the MACD indicator shows a value of -3.17 with a Signal line at -1.71. The MACD line is above the signal line but both are negative. Typically, when the MACD rises above"))], created=1782411114, model='deepseek-r1:7b', object='chat.completion', moderation=None, service_tier=None, system_fingerprint='fp_ollama', usage=CompletionUsage(completion_tokens=200, prompt_tokens=266, total_tokens=466, completion_tokens_details=None, prompt_tokens_details=None))
+2026-06-26 02:11:54,971 - INFO - Response choices: [Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a bounce back up. So this could support a BUY signal.\n\nNext, the MACD indicator shows a value of -3.17 with a Signal line at -1.71. The MACD line is above the signal line but both are negative. Typically, when the MACD rises above"))]
+2026-06-26 02:11:54,971 - INFO - Message object: ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a bounce back up. So this could support a BUY signal.\n\nNext, the MACD indicator shows a value of -3.17 with a Signal line at -1.71. The MACD line is above the signal line but both are negative. Typically, when the MACD rises above")
+2026-06-26 02:11:54,971 - INFO - Message content type: <class 'str'>
+2026-06-26 02:11:54,971 - INFO - AI raw response length: 0 chars, content: 
+2026-06-26 02:11:54,971 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 02:11:54,971 - INFO - Falling back to rule-based signal
+2026-06-26 02:11:54,971 - INFO - Default signal scores — BUY: 2 | SELL: 1
+2026-06-26 02:11:54,971 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 02:11:54,972 - INFO - 127.0.0.1 - - [26/Jun/2026 02:11:54] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 02:12:57,265 - INFO - 127.0.0.1 - - [26/Jun/2026 02:12:57] "GET /api/admin/force?enable=true&max_volume=0.1 HTTP/1.1" 200 -
+2026-06-26 02:13:34,499 - INFO - 127.0.0.1 - - [26/Jun/2026 02:13:34] "GET /api/admin/force HTTP/1.1" 200 -
+2026-06-26 02:15:24,642 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 02:15:24,644 - INFO - Starting Trading Server on port 5000
+2026-06-26 02:15:24,645 - INFO - AI Model: deepseek-r1:7b via http://localhost:11434/v1
+2026-06-26 02:15:24,645 - INFO - Min confidence threshold: 0%
+2026-06-26 02:15:24,657 - INFO - [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://192.168.0.194:5000
+2026-06-26 02:15:24,657 - INFO - [33mPress CTRL+C to quit[0m
+2026-06-26 02:15:50,466 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:15:50,466 - INFO - 127.0.0.1 - - [26/Jun/2026 02:15:50] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 02:15:50,468 - INFO - Raw prices received: 100 bars
+2026-06-26 02:15:50,468 - INFO - First bar (should be oldest): [4158.01, 4178.45, 4155.23, 4169.0]
+2026-06-26 02:15:50,469 - INFO - Last bar (should be newest): [4034.7, 4035.26, 4025.9, 4033.53]
+2026-06-26 02:15:50,469 - INFO - Last bar close: 4033.53
+2026-06-26 02:15:50,477 - INFO - Analysis for XAUUSD @ 4169.0 | RSI: 44.41 | MACD: -3.17 | Trend: UP
+2026-06-26 02:15:53,730 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:15:53,731 - INFO - Full response object: ChatCompletion(id='chatcmpl-757', choices=[Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a bounce back up. So this could support a BUY signal.\n\nNext, the MACD indicator shows a value of -3.17 with a Signal line at -1.71. The MACD line is above the signal line but both are negative. Typically, when the MACD rises above"))], created=1782411353, model='deepseek-r1:7b', object='chat.completion', moderation=None, service_tier=None, system_fingerprint='fp_ollama', usage=CompletionUsage(completion_tokens=200, prompt_tokens=266, total_tokens=466, completion_tokens_details=None, prompt_tokens_details=None))
+2026-06-26 02:15:53,731 - INFO - Response choices: [Choice(finish_reason='length', index=0, logprobs=None, message=ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a bounce back up. So this could support a BUY signal.\n\nNext, the MACD indicator shows a value of -3.17 with a Signal line at -1.71. The MACD line is above the signal line but both are negative. Typically, when the MACD rises above"))]
+2026-06-26 02:15:53,732 - INFO - Message object: ChatCompletionMessage(content='', refusal=None, role='assistant', annotations=None, audio=None, function_call=None, tool_calls=None, reasoning="\nOkay, so I'm trying to analyze the given forex data for XAUUSD and figure out whether to suggest a BUY, SELL, or HOLD action. Let me go through each indicator step by step.\n\nFirst, the current price is $4169. The short-term trend is UP, which suggests that in the recent period, the price has been rising. That's a positive sign but I should look at other indicators to confirm.\n\nLooking at RSI(14), it's 44.41. RSI stands for Relative Strength Index, and a reading below 50 usually indicates that the asset is oversold, meaning it might be due for a bounce back up. So this could support a BUY signal.\n\nNext, the MACD indicator shows a value of -3.17 with a Signal line at -1.71. The MACD line is above the signal line but both are negative. Typically, when the MACD rises above")
+2026-06-26 02:15:53,732 - INFO - Message content type: <class 'str'>
+2026-06-26 02:15:53,732 - INFO - AI raw response length: 0 chars, content: 
+2026-06-26 02:15:53,732 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: 
+2026-06-26 02:15:53,732 - INFO - Falling back to rule-based signal
+2026-06-26 02:15:53,732 - INFO - Default signal scores — BUY: 2 | SELL: 1
+2026-06-26 02:15:53,732 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 02:15:53,733 - INFO - 127.0.0.1 - - [26/Jun/2026 02:15:53] "POST /api/analyze HTTP/1.1" 200 -
+2026-06-26 02:17:29,277 - INFO - 127.0.0.1 - - [26/Jun/2026 02:17:29] "[33mGET /api/admin/force/enable HTTP/1.1[0m" 404 -
+2026-06-26 02:17:52,240 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:17:52,241 - INFO - 127.0.0.1 - - [26/Jun/2026 02:17:52] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 02:17:52,254 - INFO - 127.0.0.1 - - [26/Jun/2026 02:17:52] "GET /api/admin/force HTTP/1.1" 200 -
+2026-06-26 02:17:52,257 - INFO - 127.0.0.1 - - [26/Jun/2026 02:17:52] "[33mGET /api/admin/force/enable HTTP/1.1[0m" 404 -
+2026-06-26 02:18:19,635 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:18:19,635 - INFO - 127.0.0.1 - - [26/Jun/2026 02:18:19] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 02:18:19,666 - INFO - 127.0.0.1 - - [26/Jun/2026 02:18:19] "GET /api/admin/force?enable=true HTTP/1.1" 200 -
+2026-06-26 02:19:08,478 - INFO - 127.0.0.1 - - [26/Jun/2026 02:19:08] "[33mGET /api/admin/force/enable HTTP/1.1[0m" 404 -
+2026-06-26 02:19:24,632 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:19:24,633 - INFO - 127.0.0.1 - - [26/Jun/2026 02:19:24] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 02:19:24,651 - INFO - 127.0.0.1 - - [26/Jun/2026 02:19:24] "GET /api/admin/force?enable=true&max_volume=0.1 HTTP/1.1" 200 -
+2026-06-26 02:19:24,672 - INFO - 127.0.0.1 - - [26/Jun/2026 02:19:24] "GET /api/admin/force HTTP/1.1" 200 -
+2026-06-26 02:19:26,030 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 02:19:26,030 - INFO - 127.0.0.1 - - [26/Jun/2026 02:19:26] "GET /api/health HTTP/1.1" 200 -
+2026-06-26 02:19:33,997 - INFO - 127.0.0.1 - - [26/Jun/2026 02:19:33] "[33mGET /api/admin/force/enable HTTP/1.1[0m" 404 -
+2026-06-26 02:20:50,100 - INFO - Raw prices received: 100 bars
+2026-06-26 02:20:50,100 - INFO - First bar (should be oldest): [4158.01, 4178.45, 4155.23, 4169.0]
+2026-06-26 02:20:50,100 - INFO - Last bar (should be newest): [4034.7, 4040.41, 4025.9, 4037.74]
+2026-06-26 02:20:50,100 - INFO - Last bar close: 4037.74
+2026-06-26 02:20:50,107 - INFO - Analysis for XAUUSD @ 4169.0 | RSI: 44.41 | MACD: -3.18 | Trend: UP
+2026-06-26 02:21:34,028 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 02:21:34,031 - INFO - Starting Trading Server on port 5000
+2026-06-26 02:21:34,032 - INFO - AI Model: deepseek-r1:7b via http://localhost:11434/v1
+2026-06-26 02:21:34,032 - INFO - Min confidence threshold: 0%
+2026-06-26 02:21:34,049 - INFO - [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://192.168.0.194:5000
+2026-06-26 02:21:34,049 - INFO - [33mPress CTRL+C to quit[0m
+2026-06-26 02:53:23,588 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
