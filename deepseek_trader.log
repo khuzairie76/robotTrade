@@ -420,3 +420,31 @@
  * Running on http://192.168.0.194:5000
 2026-06-26 02:21:34,049 - INFO - [33mPress CTRL+C to quit[0m
 2026-06-26 02:53:23,588 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:51:28,927 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:55:20,586 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:55:20,626 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-26 21:55:20,627 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2104.2000000000003 | Confidence: 70% | forced=False
+2026-06-26 21:55:57,482 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:55:57,510 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-26 21:55:57,511 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2104.2000000000003 | Confidence: 70% | forced=False
+2026-06-26 21:56:39,090 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:57:24,419 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:57:24,447 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-26 21:57:24,447 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2104.2000000000003 | Confidence: 70% | forced=False
+2026-06-26 21:57:40,325 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:57:53,252 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:58:46,094 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:58:46,122 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-26 21:58:46,122 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2104.2000000000003 | Confidence: 70% | forced=False
+2026-06-26 21:59:00,573 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:59:38,082 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 21:59:38,113 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-26 21:59:38,113 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2104.2000000000003 | Confidence: 70% | forced=False
+2026-06-26 22:00:47,271 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 22:00:47,304 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-26 22:00:47,304 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2104.2000000000003 | Confidence: 70% | forced=False
+2026-06-26 22:00:47,393 - INFO - Pattern weight updated: Bullish Engulfing -> 0.9 (outcome=win)
+2026-06-26 22:00:47,393 - INFO - Chart style weight updated: swing -> 0.9 (outcome=win)
+2026-06-26 22:00:47,393 - INFO - Chart style weight updated: bullish -> 0.9 (outcome=win)
+2026-06-26 22:00:47,393 - INFO - Chart style weight updated: uptrend -> 0.9 (outcome=win)
+2026-06-26 22:00:47,394 - INFO - Trade result received: {'change_of_character': 'bullish', 'outcome': 'win', 'pattern': 'Bullish Engulfing', 'pnl': 10, 'result': 'test', 'structure': 'uptrend', 'trade_style': 'swing'} | consecutive_losses=0 | pattern_weight=0.9 | chart_style_scores={'swing': 0.9, 'bullish': 0.9, 'uptrend': 0.9}
