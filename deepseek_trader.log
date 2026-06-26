@@ -448,3 +448,184 @@
 2026-06-26 22:00:47,393 - INFO - Chart style weight updated: bullish -> 0.9 (outcome=win)
 2026-06-26 22:00:47,393 - INFO - Chart style weight updated: uptrend -> 0.9 (outcome=win)
 2026-06-26 22:00:47,394 - INFO - Trade result received: {'change_of_character': 'bullish', 'outcome': 'win', 'pattern': 'Bullish Engulfing', 'pnl': 10, 'result': 'test', 'structure': 'uptrend', 'trade_style': 'swing'} | consecutive_losses=0 | pattern_weight=0.9 | chart_style_scores={'swing': 0.9, 'bullish': 0.9, 'uptrend': 0.9}
+2026-06-26 22:44:29,011 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 22:44:29,045 - INFO - Raw prices received: 60 bars
+2026-06-26 22:44:29,045 - INFO - First bar (should be oldest): [2100.2, 2100.4999999999995, 2100.0, 2100.2999999999997]
+2026-06-26 22:44:29,045 - INFO - Last bar (should be newest): [2099.8, 2100.0, 2099.5000000000005, 2099.7000000000003]
+2026-06-26 22:44:29,046 - INFO - Last bar close: 2099.7000000000003
+2026-06-26 22:44:29,084 - INFO - Analysis for XAUUSD @ 2099.7000000000003 | RSI: 48.15 | MACD: -0.02 | Trend: DOWN
+2026-06-26 22:44:49,990 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-26 22:44:50,009 - INFO - Raw prices received: 60 bars
+2026-06-26 22:44:50,009 - INFO - First bar (should be oldest): [2100.2, 2100.4999999999995, 2100.0, 2100.2999999999997]
+2026-06-26 22:44:50,009 - INFO - Last bar (should be newest): [2099.8, 2100.0, 2099.5000000000005, 2099.7000000000003]
+2026-06-26 22:44:50,009 - INFO - Last bar close: 2099.7000000000003
+2026-06-26 22:44:50,042 - INFO - Analysis for XAUUSD @ 2099.7000000000003 | RSI: 48.15 | MACD: -0.02 | Trend: DOWN
+2026-06-26 22:45:07,301 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 22:45:07,310 - INFO - Finish reason: length
+2026-06-26 22:45:07,311 - INFO - Content is empty, trying reasoning field...
+2026-06-26 22:45:07,311 - INFO - Response length: 6621 chars, first 300: Okay, so I'm trying to analyze the XAUUSD market data provided and figure out whether to take a scalping trade. Let me go through each part step by step.
+
+First, looking at the current price: 2099.70. The timeframe is H1, which means hourly candles. The short-term trend is DOWN, so that's a bearish 
+2026-06-26 22:45:07,311 - ERROR - Failed to parse AI JSON response: Expecting value: line 1 column 1 (char 0) | raw: Okay, so I'm trying to analyze the XAUUSD market data provided and figure out whether to take a scalping trade. Let me go through each part step by step.
+
+First, looking at the current price: 2099.70. The timeframe is H1, which means hourly candles. The short-term trend is DOWN, so that's a bearish sign. The market structure is downtrend, which aligns with the trend being down. The trade style specified is scalping, so I'm looking for short-term opportunities.
+
+The indicators are showing some bearish signals. RSI(14) is at 48.15, which is below 50, indicating oversold but not severely. CCI(14) is -79.37, which is very negative, suggesting strong selling pressure. MACD is slightly negative with the signal line also just below zero, so that's bearish. The SMA and EMA values are all around 2099.96 to 2100.06, showing a slight uptrend but not enough to counteract the overall downtrend.
+
+Looking at resistance levels, there's one at 2100.4999999999995. The current price is below that, so it might act as a support or maybe just a level where buyers could step in. But since the trend is down, I'm cautious about taking longs here.
+
+The stochastic oscillator has K at 0 and D at 33.33, which is bearish but not extreme yet. Momentum(5) is -0.6, also bearish. The Bollinger Bands are tight with upper at 2100.41 and lower at 2099.51. The price is near the middle of the band, so maybe a bounce could happen but not sure.
+
+The ATR(14) is 0.64, which isn't too high, suggesting volatility might be low. Volume Ratio is 1.06, slightly above one, indicating moderate trading volume.
+
+Now, considering the candlestick patterns: no mentions of any specific patterns like 3 Black Crows or others listed. So maybe I should focus on other factors.
+
+Since it's a scalping trade and the market structure is downtrend, scalping would involve short selling if conditions are right. The current price is near resistance at ~2100.5, but since the trend is down, perhaps taking a short position here could be considered.
+
+However, the RSI isn't extremely oversold yet, so maybe I shouldn't overreact to it. The CCI is very negative, which might indicate strong selling, but without a clear pattern forming, holding tight would be better.
+
+The risk assessment: with the price near resistance and moderate indicators, perhaps medium risk since there's some bearishness but not overwhelming.
+
+For stop loss, 30-45 pips as per strategy. Resistance is at ~2100.5, so maybe setting a stop just below that, say around 2099.8 or lower to capture potential reversals if the price bounces up.
+
+Take profit could be set at 2100.5 (resistance) minus some pips for TP. Maybe 30-45 pips above current price? Wait, no, that would be too far. Alternatively, since it's scalping, maybe a smaller TP of 20-30 pips.
+
+Wait, but the suggested stop loss is in pips relative to the current price. So if I set a stop loss at 45 pips below current price (2099.7 - 0.45 = ~2099.25), that's quite aggressive. Alternatively, maybe 30 pips.
+
+But considering the ATR is low, perhaps scaling TP to 1.2-2.0x risk-reward. So if stop loss is 30 pips, TP could be around 40-60 pips.
+
+Wait, but in the initial analysis, I thought about setting a stop just below resistance at ~2100.5, so maybe 2100.5 - 0.3 = 2100.2 as stop loss? That would be 39 pips from current price (2099.7 to 2100.2 is +0.5, but wait no: 2100.2 - 2099.7 = 0.5). So that's a 0.5 pip stop loss? That seems too tight.
+
+Alternatively, maybe using the resistance level as a target for TP. If price breaks above 2100.4999999999995, then TP could be set there. But since it's scalping, perhaps looking for smaller moves.
+
+Wait, I'm getting confused. Let me clarify: The current resistance is at ~2100.5. If the price approaches that, maybe a short target would be around 2100.4 or so. So stop loss could be set just below that, say 2100.3, which is 0.29 pips from current (2099.7 to 2100.3 is +0.6). Hmm.
+
+Alternatively, maybe using the ATR for risk management: since ATR is 0.64, setting stop loss at 1-2 times that as a percentage or pip value. So if I set it at 30 pips (which is ~45% of ATR), but perhaps more conservatively.
+
+Wait, maybe the suggested_stop_loss_pips should be around 30-45 pips based on strategy. But in this case, since resistance is near 2100.5, setting a stop loss at 2100.5 - 0.3 = 2100.2 (so 0.3 pips from current), but that's very tight.
+
+Alternatively, maybe the suggested_stop_loss_pips should be around 45 pips as per strategy, so set it at 2099.7 - 0.45 = ~2099.25.
+
+But I'm not sure if that's too aggressive or not. Maybe better to go with a smaller stop loss of 30 pips for scalping purposes.
+
+Wait, the initial analysis suggested using 30-45 pips as standard, so perhaps set it at 30 pips. So stop loss would be current price minus 0.3 (since each pip is $1 in XAUUSD). Wait no: A pip is usually $0.0001 for gold, but since this is XAUUSD, which is often quoted to four decimal places, a pip here is $0.0001.
+
+Wait, actually, the current price is 2099.7000000000003, so each pip is $0.0001. So setting a stop loss of 45 pips would be -0.045 in terms of the price (since it's going down). But that seems too much because the current resistance is at ~2100.5.
+
+Wait no, if I set a stop loss at 2100.5 - 0.3 = 2100.2, which is 0.3 pips from current price (2099.7 to 2100.2 is +0.5). Wait that's not right.
+
+Wait, perhaps I'm overcomplicating this. Let me think differently: The resistance level is at ~2100.5. So if the price approaches that, maybe a short target would be around there. So stop loss could be set just below 2100.5, say 2100.4999999999995 (which is exactly the resistance level). But since it's already at that point, perhaps setting a stop loss slightly below.
+
+Alternatively, maybe using the ATR for scaling: if ATR is 0.64 pips, then 1x would be ~0.64, so set stop loss at 30-45 pips, which is about 45% of ATR. That might be too much.
+
+Wait, perhaps I should look at the suggested_risk_reward ratio. If it's 1.2-2.0x, then if stop loss is 30 pips, TP would be around 36-60 pips. But considering the price is near resistance, maybe a smaller TP makes sense.
+
+But in scalping, sometimes you take small entries and exits for frequent reversals. So perhaps setting a tight stop loss of 20 pips and TP at 40 pips (1.2x risk-reward). That seems reasonable.
+
+Wait, but the initial analysis suggested using 30-45 pips as standard. Maybe I should go with that. So set stop loss at 30 pips below current price: 2099.7 - 0.3 = ~2099.4.
+
+But looking back, in the initial response, it was suggested to hold because of the bearish indicators and tight resistance
+2026-06-26 22:45:07,311 - INFO - Falling back to rule-based signal
+2026-06-26 22:45:07,311 - INFO - Default signal scores — BUY: 0 | SELL: 2 | volume_ratio: 1.06
+2026-06-26 22:45:07,312 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-26 22:45:07,344 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-26 22:45:07,344 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2104.2000000000003 | Confidence: 70% | forced=False
+2026-06-26 22:45:07,410 - INFO - Pattern weight updated: Bullish Engulfing -> 0.9 (outcome=win)
+2026-06-26 22:45:07,410 - INFO - Chart style weight updated: swing -> 0.9 (outcome=win)
+2026-06-26 22:45:07,410 - INFO - Chart style weight updated: bullish -> 0.9 (outcome=win)
+2026-06-26 22:45:07,410 - INFO - Chart style weight updated: uptrend -> 0.9 (outcome=win)
+2026-06-26 22:45:07,410 - INFO - Trade result received: {'change_of_character': 'bullish', 'outcome': 'win', 'pattern': 'Bullish Engulfing', 'pnl': 10, 'result': 'test', 'structure': 'uptrend', 'trade_style': 'swing'} | consecutive_losses=0 | pattern_weight=0.9 | chart_style_scores={'swing': 0.9, 'bullish': 0.9, 'uptrend': 0.9}
+2026-06-26 22:45:22,181 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-26 22:45:22,188 - INFO - Finish reason: stop
+2026-06-26 22:45:22,188 - INFO - Response length: 343 chars, first 300: ```json
+{
+  "action": "SELL",
+  "confidence": 70,
+  "reasoning": "Downtrend with bearish indicators like RSI and CCI. Potential scalping trade with stop loss near resistance.",
+  "risk_assessment": "medium",
+  "suggested_risk_reward": 2.0,
+  "suggested_stop_loss_pips": 35,
+  "suggested_take_profit_p
+2026-06-26 22:45:22,188 - INFO - AI decision: SELL | Confidence: 70% | Downtrend with bearish indicators like RSI and CCI. Potential scalping trade with stop loss near resistance.
+2026-06-26 22:45:22,188 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-26 22:45:22,188 - INFO - TRADE ORDER: SELL 1.43 lots | XAUUSD @ 2099.7000000000003 | SL: 2103.2000000000003 | TP: 2092.7000000000003 | Confidence: 70% | forced=False
+2026-06-26 22:45:22,188 - INFO - Final order for XAUUSD: SELL | Confidence: 70%
+2026-06-26 22:45:22,216 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-26 22:45:22,216 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2104.2000000000003 | Confidence: 70% | forced=False
+2026-06-26 22:45:22,270 - INFO - Pattern weight updated: Bullish Engulfing -> 0.9 (outcome=win)
+2026-06-26 22:45:22,270 - INFO - Chart style weight updated: swing -> 0.9 (outcome=win)
+2026-06-26 22:45:22,270 - INFO - Chart style weight updated: bullish -> 0.9 (outcome=win)
+2026-06-26 22:45:22,270 - INFO - Chart style weight updated: uptrend -> 0.9 (outcome=win)
+2026-06-26 22:45:22,270 - INFO - Trade result received: {'change_of_character': 'bullish', 'outcome': 'win', 'pattern': 'Bullish Engulfing', 'pnl': 10, 'result': 'test', 'structure': 'uptrend', 'trade_style': 'swing'} | consecutive_losses=0 | pattern_weight=0.9 | chart_style_scores={'swing': 0.9, 'bullish': 0.9, 'uptrend': 0.9}
+2026-06-27 00:45:35,828 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-27 00:45:35,866 - INFO - Raw prices received: 60 bars
+2026-06-27 00:45:35,866 - INFO - First bar (should be oldest): [2100.2, 2100.4999999999995, 2100.0, 2100.2999999999997]
+2026-06-27 00:45:35,866 - INFO - Last bar (should be newest): [2099.8, 2100.0, 2099.5000000000005, 2099.7000000000003]
+2026-06-27 00:45:35,866 - INFO - Last bar close: 2099.7000000000003
+2026-06-27 00:45:35,919 - INFO - Analysis for XAUUSD @ 2099.7000000000003 | RSI: 48.15 | MACD: -0.02 | Trend: DOWN
+2026-06-27 00:45:55,664 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-27 00:45:55,678 - INFO - Finish reason: stop
+2026-06-27 00:45:55,678 - INFO - Response length: 449 chars, first 300: ```json
+{
+  "action": "SELL",
+  "confidence": 60,
+  "reasoning": "The market is in a downtrend with bearish indicators and resistance near the current price, suggesting potential for a bounce. A scalping trade could capture short-term profit if the price bounces off resistance.",
+  "risk_assessment"
+2026-06-27 00:45:55,679 - INFO - Attempting to parse JSON from extracted object
+2026-06-27 00:45:55,679 - ERROR - Failed to parse AI JSON response: Expecting ',' delimiter: line 8 column 34 (char 403) | raw: {
+  "action": "SELL",
+  "confidence": 60,
+  "reasoning": "The market is in a downtrend with bearish indicators and resistance near the current price, suggesting potential for a bounce. A scalping trade could capture short-term profit if the price bounces off resistance.",
+  "risk_assessment": "medium",
+  "suggested_risk_reward": 1.3,
+  "suggested_stop_loss_pips": 34,
+  "suggested_take_profit_pips": 8-13,
+  "suggested_exit": "early"
+}
+2026-06-27 00:45:55,679 - INFO - Falling back to rule-based signal
+2026-06-27 00:45:55,680 - INFO - Default signal scores — BUY: 0 | SELL: 2 | volume_ratio: 1.06
+2026-06-27 00:45:55,680 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-06-27 00:45:55,681 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-27 00:45:55,681 - WARNING - Clamping gold suggested stop loss pips from 40000 to 45
+2026-06-27 00:45:55,681 - WARNING - Clamping gold suggested take profit pips from 30000 to 60
+2026-06-27 00:45:55,681 - INFO - TRADE ORDER: SELL 1.11 lots | XAUUSD @ 4084.81 | SL: 4089.31 | TP: 4078.81 | Confidence: 65% | forced=False
+2026-06-27 00:45:55,721 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-27 00:45:55,721 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2104.2000000000003 | Confidence: 70% | forced=False
+2026-06-27 00:45:55,802 - INFO - Pattern weight updated: Bullish Engulfing -> 0.9 (outcome=win)
+2026-06-27 00:45:55,802 - INFO - Chart style weight updated: swing -> 0.9 (outcome=win)
+2026-06-27 00:45:55,802 - INFO - Chart style weight updated: bullish -> 0.9 (outcome=win)
+2026-06-27 00:45:55,802 - INFO - Chart style weight updated: uptrend -> 0.9 (outcome=win)
+2026-06-27 00:45:55,802 - INFO - Trade result received: {'change_of_character': 'bullish', 'outcome': 'win', 'pattern': 'Bullish Engulfing', 'pnl': 10, 'result': 'test', 'structure': 'uptrend', 'trade_style': 'swing'} | consecutive_losses=0 | pattern_weight=0.9 | chart_style_scores={'swing': 0.9, 'bullish': 0.9, 'uptrend': 0.9}
+2026-06-27 00:45:56,038 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-27 00:45:56,060 - INFO - Raw prices received: 60 bars
+2026-06-27 00:45:56,060 - INFO - First bar (should be oldest): [2100.2, 2100.4999999999995, 2100.0, 2100.2999999999997]
+2026-06-27 00:45:56,060 - INFO - Last bar (should be newest): [2099.8, 2100.0, 2099.5000000000005, 2099.7000000000003]
+2026-06-27 00:45:56,060 - INFO - Last bar close: 2099.7000000000003
+2026-06-27 00:45:56,114 - INFO - Analysis for XAUUSD @ 2099.7000000000003 | RSI: 48.15 | MACD: -0.02 | Trend: DOWN
+2026-06-27 00:46:15,951 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-27 00:46:15,958 - INFO - Finish reason: stop
+2026-06-27 00:46:15,959 - INFO - Response length: 358 chars, first 300: ```json
+{
+  "action": "BUY",
+  "confidence": 67,
+  "reasoning": " bearish indicators and tight Bollinger Bands suggest scalping opportunity with potential reversal above resistance at 2100.50.",
+  "risk_assessment": "low",
+  "suggested_risk_reward": 2.0,
+  "suggested_stop_loss_pips": 30,
+  "suggeste
+2026-06-27 00:46:15,959 - INFO - AI decision: BUY | Confidence: 67% |  bearish indicators and tight Bollinger Bands suggest scalping opportunity with potential reversal above resistance at 2100.50.
+2026-06-27 00:46:15,959 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-27 00:46:15,959 - WARNING - Clamping gold suggested take profit pips from 10 to 60
+2026-06-27 00:46:15,959 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2105.7000000000003 | Confidence: 67% | forced=False
+2026-06-27 00:46:15,959 - INFO - Final order for XAUUSD: BUY | Confidence: 67%
+2026-06-27 00:46:15,960 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-27 00:46:15,960 - WARNING - Clamping gold suggested stop loss pips from 40000 to 45
+2026-06-27 00:46:15,961 - WARNING - Clamping gold suggested take profit pips from 30000 to 60
+2026-06-27 00:46:15,961 - INFO - TRADE ORDER: SELL 1.11 lots | XAUUSD @ 4084.81 | SL: 4089.31 | TP: 4078.81 | Confidence: 65% | forced=False
+2026-06-27 00:46:15,990 - INFO - Gold trade detection: symbol=XAUUSD is_gold=True
+2026-06-27 00:46:15,990 - INFO - TRADE ORDER: BUY 1.67 lots | XAUUSD @ 2099.7000000000003 | SL: 2096.7000000000003 | TP: 2104.2000000000003 | Confidence: 70% | forced=False
+2026-06-27 00:46:16,052 - INFO - Pattern weight updated: Bullish Engulfing -> 0.9 (outcome=win)
+2026-06-27 00:46:16,052 - INFO - Chart style weight updated: swing -> 0.9 (outcome=win)
+2026-06-27 00:46:16,052 - INFO - Chart style weight updated: bullish -> 0.9 (outcome=win)
+2026-06-27 00:46:16,052 - INFO - Chart style weight updated: uptrend -> 0.9 (outcome=win)
+2026-06-27 00:46:16,052 - INFO - Trade result received: {'change_of_character': 'bullish', 'outcome': 'win', 'pattern': 'Bullish Engulfing', 'pnl': 10, 'result': 'test', 'structure': 'uptrend', 'trade_style': 'swing'} | consecutive_losses=0 | pattern_weight=0.9 | chart_style_scores={'swing': 0.9, 'bullish': 0.9, 'uptrend': 0.9}
