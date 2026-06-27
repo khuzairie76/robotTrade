@@ -9,7 +9,7 @@ for i in range(60):
     bars.append([round(open_p,2), round(high_p,2), round(low_p,2), round(close_p,2)])
     price = close_p
 body={
-    'symbol':'XAUUSD',
+    'symbol':'BTCUSD',
     'timeframe':'H1',
     'equity':100000,
     'prices':bars,

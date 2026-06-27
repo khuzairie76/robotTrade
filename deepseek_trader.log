@@ -629,3 +629,63 @@ But looking back, in the initial response, it was suggested to hold because of t
 2026-06-27 00:46:16,052 - INFO - Chart style weight updated: bullish -> 0.9 (outcome=win)
 2026-06-27 00:46:16,052 - INFO - Chart style weight updated: uptrend -> 0.9 (outcome=win)
 2026-06-27 00:46:16,052 - INFO - Trade result received: {'change_of_character': 'bullish', 'outcome': 'win', 'pattern': 'Bullish Engulfing', 'pnl': 10, 'result': 'test', 'structure': 'uptrend', 'trade_style': 'swing'} | consecutive_losses=0 | pattern_weight=0.9 | chart_style_scores={'swing': 0.9, 'bullish': 0.9, 'uptrend': 0.9}
+2026-06-27 17:15:56,632 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-27 17:15:56,665 - INFO - Raw prices received: 60 bars
+2026-06-27 17:15:56,665 - INFO - First bar (should be oldest): [2100.2, 2100.4999999999995, 2100.0, 2100.2999999999997]
+2026-06-27 17:15:56,665 - INFO - Last bar (should be newest): [2099.8, 2100.0, 2099.5000000000005, 2099.7000000000003]
+2026-06-27 17:15:56,665 - INFO - Last bar close: 2099.7000000000003
+2026-06-27 17:15:56,702 - INFO - Analysis for BTCUSD @ 2099.7000000000003 | RSI: 48.15 | MACD: -0.02 | Trend: DOWN
+2026-06-27 17:16:43,796 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-27 17:16:43,806 - INFO - Finish reason: stop
+2026-06-27 17:16:43,806 - INFO - Response length: 422 chars, first 300: ```json
+{
+  "action": "HOLD",
+  "confidence": 40,
+  "reasoning": "The market is in a downtrend with bearish indicators such as RSI, CCI, and MACD. Resistance levels are present but not yet broken, suggesting low confidence to take a position without waiting for potential reversals.",
+  "risk_assessm
+2026-06-27 17:16:43,807 - INFO - AI decision: HOLD | Confidence: 40% | The market is in a downtrend with bearish indicators such as RSI, CCI, and MACD. Resistance levels are present but not yet broken, suggesting low confidence to take a position without waiting for potential reversals.
+2026-06-27 17:16:43,807 - INFO - Final order for BTCUSD: HOLD | Confidence: 40%
+2026-06-27 17:16:43,807 - INFO - BTC trade detection: symbol=BTCUSD is_btc=True
+2026-06-27 17:16:43,808 - WARNING - Clamping BTC suggested stop loss pips from 40000 to 300
+2026-06-27 17:16:43,808 - WARNING - Clamping BTC suggested take profit pips from 30000 to 450
+2026-06-27 17:16:43,808 - INFO - TRADE ORDER: SELL 1.67 lots | BTCUSD @ 4084.81 | SL: 4384.8099999999995 | TP: 3634.81 | Confidence: 65% | forced=False
+2026-06-27 17:16:43,846 - INFO - BTC trade detection: symbol=BTCUSD is_btc=True
+2026-06-27 17:16:43,846 - WARNING - Clamping BTC suggested stop loss pips from 30 to 300
+2026-06-27 17:16:43,846 - WARNING - Clamping BTC suggested take profit pips from 45 to 450
+2026-06-27 17:16:43,846 - INFO - TRADE ORDER: BUY 1.67 lots | BTCUSD @ 2099.7000000000003 | SL: 1799.7000000000003 | TP: 2549.7000000000003 | Confidence: 70% | forced=False
+2026-06-27 17:16:43,904 - INFO - Pattern weight updated: Bullish Engulfing -> 0.9 (outcome=win)
+2026-06-27 17:16:43,905 - INFO - Chart style weight updated: swing -> 0.9 (outcome=win)
+2026-06-27 17:16:43,905 - INFO - Chart style weight updated: bullish -> 0.9 (outcome=win)
+2026-06-27 17:16:43,905 - INFO - Chart style weight updated: uptrend -> 0.9 (outcome=win)
+2026-06-27 17:16:43,905 - INFO - Trade result received: {'change_of_character': 'bullish', 'outcome': 'win', 'pattern': 'Bullish Engulfing', 'pnl': 10, 'result': 'test', 'structure': 'uptrend', 'trade_style': 'swing'} | consecutive_losses=0 | pattern_weight=0.9 | chart_style_scores={'swing': 0.9, 'bullish': 0.9, 'uptrend': 0.9}
+2026-06-27 17:16:58,235 - INFO - DeepSeek client initialized | Model: deepseek-r1:7b | URL: http://localhost:11434/v1
+2026-06-27 17:16:58,253 - INFO - Raw prices received: 60 bars
+2026-06-27 17:16:58,253 - INFO - First bar (should be oldest): [2100.2, 2100.4999999999995, 2100.0, 2100.2999999999997]
+2026-06-27 17:16:58,253 - INFO - Last bar (should be newest): [2099.8, 2100.0, 2099.5000000000005, 2099.7000000000003]
+2026-06-27 17:16:58,253 - INFO - Last bar close: 2099.7000000000003
+2026-06-27 17:16:58,287 - INFO - Analysis for BTCUSD @ 2099.7000000000003 | RSI: 48.15 | MACD: -0.02 | Trend: DOWN
+2026-06-27 17:17:19,964 - INFO - HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+2026-06-27 17:17:19,972 - INFO - Finish reason: stop
+2026-06-27 17:17:19,972 - INFO - Response length: 361 chars, first 300: ```json
+{
+  "action": "HOLD",
+  "confidence": 60,
+  "reasoning": "Market in a downtrend with bearish indicators; potential for further decline but also possible bounce. Considering the current setup and moderate confidence.",
+  "risk_assessment": "medium",
+  "suggested_risk_reward": 1.2,
+  "suggeste
+2026-06-27 17:17:19,972 - INFO - AI decision: HOLD | Confidence: 60% | Market in a downtrend with bearish indicators; potential for further decline but also possible bounce. Considering the current setup and moderate confidence.
+2026-06-27 17:17:19,973 - INFO - Final order for BTCUSD: HOLD | Confidence: 60%
+2026-06-27 17:17:19,973 - INFO - BTC trade detection: symbol=BTCUSD is_btc=True
+2026-06-27 17:17:19,973 - WARNING - Clamping BTC suggested stop loss pips from 40000 to 300
+2026-06-27 17:17:19,974 - WARNING - Clamping BTC suggested take profit pips from 30000 to 450
+2026-06-27 17:17:19,974 - INFO - TRADE ORDER: SELL 1.67 lots | BTCUSD @ 4084.81 | SL: 4384.8099999999995 | TP: 3634.81 | Confidence: 65% | forced=False
+2026-06-27 17:17:20,003 - INFO - BTC trade detection: symbol=BTCUSD is_btc=True
+2026-06-27 17:17:20,004 - WARNING - Clamping BTC suggested stop loss pips from 30 to 300
+2026-06-27 17:17:20,004 - WARNING - Clamping BTC suggested take profit pips from 45 to 450
+2026-06-27 17:17:20,004 - INFO - TRADE ORDER: BUY 1.67 lots | BTCUSD @ 2099.7000000000003 | SL: 1799.7000000000003 | TP: 2549.7000000000003 | Confidence: 70% | forced=False
+2026-06-27 17:17:20,060 - INFO - Pattern weight updated: Bullish Engulfing -> 0.9 (outcome=win)
+2026-06-27 17:17:20,060 - INFO - Chart style weight updated: swing -> 0.9 (outcome=win)
+2026-06-27 17:17:20,060 - INFO - Chart style weight updated: bullish -> 0.9 (outcome=win)
+2026-06-27 17:17:20,060 - INFO - Chart style weight updated: uptrend -> 0.9 (outcome=win)
+2026-06-27 17:17:20,061 - INFO - Trade result received: {'change_of_character': 'bullish', 'outcome': 'win', 'pattern': 'Bullish Engulfing', 'pnl': 10, 'result': 'test', 'structure': 'uptrend', 'trade_style': 'swing'} | consecutive_losses=0 | pattern_weight=0.9 | chart_style_scores={'swing': 0.9, 'bullish': 0.9, 'uptrend': 0.9}
