@@ -1,0 +1,22 @@
+# Python virtual environments
+.venv/
+venv/
+env/
+
+# This project keeps a local venv folder under deepseek_env
+/deepseek_env/Include/
+/deepseek_env/Lib/
+/deepseek_env/Scripts/
+/deepseek_env/pyvenv.cfg
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment/secrets
+.env
+/deepseek_env/.env
+
+# Logs
+*.log
