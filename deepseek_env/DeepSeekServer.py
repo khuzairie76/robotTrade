@@ -23,7 +23,7 @@ DEEPSEEK_BASE_URL = os.getenv('DEEPSEEK_BASE_URL', 'http://localhost:11434/v1')
 RISK_PER_TRADE = 0.005
 MAX_DAILY_TRADES = 9999
 SERVER_PORT = 5000
-MIN_CONFIDENCE = 0  # Set to 0 for testing, 60 for live trading
+MIN_CONFIDENCE = int(os.getenv('MIN_CONFIDENCE', '55'))
 
 # XAU-specific sizing: XAUUSD uses 0.1 pip steps for risk distance.
 XAU_PIP_SIZE = 0.1
@@ -51,6 +51,15 @@ FLIP_MIN_CONFIDENCE_DELTA = 6
 FAST_TRACK_CONFIDENCE = 80
 FAST_TRACK_FLIP_CONFIDENCE = 85
 
+# Trade quality controls to reduce stop-loss clusters.
+RANGE_MID_LOW = float(os.getenv('RANGE_MID_LOW', '0.35'))
+RANGE_MID_HIGH = float(os.getenv('RANGE_MID_HIGH', '0.65'))
+RANGE_EDGE_ATR_FACTOR = float(os.getenv('RANGE_EDGE_ATR_FACTOR', '0.40'))
+CHASE_BODY_MULTIPLIER = float(os.getenv('CHASE_BODY_MULTIPLIER', '1.8'))
+CHASE_BREAKOUT_ALLOWANCE = float(os.getenv('CHASE_BREAKOUT_ALLOWANCE', '0.20'))
+LOSS_PAUSE_AFTER_N = int(os.getenv('LOSS_PAUSE_AFTER_N', '2'))
+LOSS_PAUSE_SECONDS = int(os.getenv('LOSS_PAUSE_SECONDS', '3600'))
+
 # Model name - change to your Ollama model e.g. "deepseek-r1:7b" or "deepseek-coder"
 DEEPSEEK_MODEL = os.getenv('DEEPSEEK_MODEL', 'deepseek-r1:7b')
 # Force trading is disabled for live auto trading.
@@ -58,7 +67,7 @@ FORCE_TRADES = False
 # Maximum lots when forcing trades (safety cap)
 MAX_FORCE_VOLUME = float(os.getenv('MAX_FORCE_VOLUME', '1.0'))
 # Martingale trade sizing when enabled after consecutive losses.
-MARTINGALE_ENABLED = True
+MARTINGALE_ENABLED = os.getenv('MARTINGALE_ENABLED', 'false').strip().lower() in ('1', 'true', 'yes', 'on')
 MARTINGALE_MULTIPLIER = 1.5
 MARTINGALE_MAX_LEVEL = 3
 MARTINGALE_MAX_VOLUME = float(os.getenv('MARTINGALE_MAX_VOLUME', '1.0'))
@@ -123,7 +132,8 @@ trading_state = {
     'last_signal_time': None,
     'last_trade_time': None,
     'last_executed_action': None,
-    'last_executed_confidence': 0
+    'last_executed_confidence': 0,
+    'pause_until': None
 }
 
 
@@ -401,6 +411,66 @@ class DeepSeekTrader:
         if index + 1 < window:
             return float(np.mean(closes[:index + 1])) if index >= 0 else 0
         return float(np.mean(closes[index - window + 1:index + 1]))
+
+    def apply_trade_quality_filters(self, decision: dict, analysis: dict, prices: list, mtf_context: dict | None = None) -> dict:
+        action = decision.get('action')
+        if action not in ('BUY', 'SELL'):
+            return decision
+
+        structure = analysis.get('structure')
+        current_price = analysis.get('current_price')
+        support = analysis.get('current_support')
+        resistance = analysis.get('current_resistance')
+        atr = float(analysis.get('indicators', {}).get('ATR', 0) or 0)
+        confidence = int(decision.get('confidence', 0) or 0)
+        confirmed_pattern = bool(analysis.get('pattern_confirmed', False))
+        choch = analysis.get('change_of_character', 'none')
+        breakout = (mtf_context or {}).get('breakout', {}) if mtf_context else {}
+
+        def hold(reason: str) -> dict:
+            return {
+                'action': 'HOLD',
+                'confidence': min(confidence, 40),
+                'reasoning': reason,
+                'risk_assessment': 'high',
+                'suggested_risk_reward': decision.get('suggested_risk_reward', 1.5),
+                'suggested_stop_loss_pips': decision.get('suggested_stop_loss_pips', 300),
+                'suggested_take_profit_pips': decision.get('suggested_take_profit_pips', 450)
+            }
+
+        # Avoid the middle of a range where whipsaws are common.
+        if structure == 'range' and support is not None and resistance is not None and resistance > support:
+            span = resistance - support
+            pos = (current_price - support) / span
+            if RANGE_MID_LOW <= pos <= RANGE_MID_HIGH and not confirmed_pattern:
+                return hold(f'Range mid-zone block (pos={pos:.2f}); wait near support/resistance edge')
+
+            edge_threshold = max(atr * RANGE_EDGE_ATR_FACTOR, 0.35)
+            near_support = (current_price - support) <= edge_threshold
+            near_resistance = (resistance - current_price) <= edge_threshold
+            if action == 'BUY' and not near_support and not breakout.get('up', False):
+                return hold('Range BUY blocked away from support edge')
+            if action == 'SELL' and not near_resistance and not breakout.get('down', False):
+                return hold('Range SELL blocked away from resistance edge')
+
+        # Avoid chasing a large impulse candle unless breakout/CHOCH context supports it.
+        if prices and len(prices) >= 7:
+            bars = prices[-7:]
+            bodies = [abs(float(b[3]) - float(b[0])) for b in bars]
+            recent_avg = float(np.mean(bodies[:-1])) if bodies[:-1] else 0.0
+            last_open = float(bars[-1][0])
+            last_close = float(bars[-1][3])
+            last_dir = 'BUY' if last_close > last_open else 'SELL'
+            last_body = bodies[-1]
+            impulse = recent_avg > 0 and last_body >= recent_avg * CHASE_BODY_MULTIPLIER
+            choch_align = (action == 'BUY' and choch == 'bullish') or (action == 'SELL' and choch == 'bearish')
+            breakout_align = (action == 'BUY' and breakout.get('up', False)) or (action == 'SELL' and breakout.get('down', False))
+            near_extreme = atr > 0 and abs(current_price - last_close) <= (atr * CHASE_BREAKOUT_ALLOWANCE)
+
+            if impulse and action == last_dir and not (choch_align or breakout_align) and near_extreme:
+                return hold('Post-impulse chase blocked; wait for pullback/retest')
+
+        return decision
 
     def detect_candlestick_pattern(self, prices, df):
         if len(prices) < 4:
@@ -1667,6 +1737,17 @@ def analyze_market():
             trading_state['daily_trades'] = 0
             trading_state['last_trade_date'] = current_date
 
+        pause_until = trading_state.get('pause_until')
+        if pause_until:
+            try:
+                pause_dt = datetime.fromisoformat(pause_until)
+                if datetime.now() < pause_dt:
+                    remaining = int((pause_dt - datetime.now()).total_seconds())
+                    return jsonify({"trade_order": {"action": "HOLD", "reason": f"Loss cooldown active ({remaining}s remaining)"}})
+                trading_state['pause_until'] = None
+            except Exception:
+                trading_state['pause_until'] = None
+
         if not prices or len(prices) < 50:
             logger.warning(f"Insufficient price data: {len(prices)} bars")
             return jsonify({"trade_order": {"action": "HOLD", "reason": f"Need 50+ bars, got {len(prices)}"}})
@@ -1727,6 +1808,15 @@ def analyze_market():
                 f"| conf {pre_stability_conf}->{decision.get('confidence')} | reason={decision.get('reasoning')}"
             )
 
+        pre_quality_action = decision.get('action')
+        pre_quality_conf = decision.get('confidence')
+        decision = trader.apply_trade_quality_filters(decision, analysis, prices_ordered, mtf_context)
+        if decision.get('action') != pre_quality_action:
+            logger.info(
+                f"Decision updated by quality filter: {pre_quality_action}->{decision.get('action')} "
+                f"| conf {pre_quality_conf}->{decision.get('confidence')} | reason={decision.get('reasoning')}"
+            )
+
         trade_order = trader.execute_trade_decision(decision, analysis, equity)
 
         logger.info(f"Final order for {symbol}: {trade_order.get('action')} | "
@@ -1756,6 +1846,14 @@ def trade_result():
                 trading_state['consecutive_losses'] = trading_state.get('consecutive_losses', 0) + 1
             else:
                 trading_state['consecutive_losses'] = 0
+
+        if trading_state.get('consecutive_losses', 0) >= LOSS_PAUSE_AFTER_N:
+            pause_until = datetime.now().timestamp() + LOSS_PAUSE_SECONDS
+            trading_state['pause_until'] = datetime.fromtimestamp(pause_until).isoformat()
+            logger.warning(
+                f"Loss pause activated after {trading_state.get('consecutive_losses', 0)} losses "
+                f"for {LOSS_PAUSE_SECONDS}s"
+            )
 
         if pattern and outcome in ('loss', 'win'):
             update_pattern_weight(pattern, outcome)
