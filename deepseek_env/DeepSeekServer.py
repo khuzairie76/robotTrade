@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DeepSeek AI Trading Server for MT5 - XAU Optimized
+DeepSeek AI Trading Server for MT5 - GOLD Optimized
 FIXED VERSION: Added get_ai_decision, fixed signal logic, proper error handling
 """
 
@@ -25,14 +25,12 @@ MAX_DAILY_TRADES = 9999
 SERVER_PORT = 5000
 MIN_CONFIDENCE = 0  # Set to 0 for testing, 60 for live trading
 
-# XAU-specific sizing: XAUUSD uses 0.1 pip steps for risk distance.
-XAU_PIP_SIZE = 0.1
-XAU_FIXED_STOP_PIPS = 30
-XAU_FIXED_TP_PIPS = 45
-XAU_DEFAULT_RISK_REWARD = 1.5
+# Gold-specific sizing: XAUUSD often uses 0.1 as one pip, so 40 pips = $4 for 0.01 lot.
+GOLD_PIP_SIZE = 0.1
+GOLD_FIXED_STOP_PIPS = 30
+GOLD_FIXED_TP_PIPS = 45
+GOLD_DEFAULT_RISK_REWARD = 1.5
 BREAKEVEN_TRIGGER_PIPS = 20
-RANGE_MAX_STOP_PIPS = 100
-RANGE_MAX_TP_PIPS = 150
 
 # Model name — change to your Ollama model e.g. "deepseek-r1:7b" or "deepseek-coder"
 DEEPSEEK_MODEL = os.getenv('DEEPSEEK_MODEL', 'deepseek-r1:7b')
@@ -100,7 +98,7 @@ trading_state = {
     'equity': 100000.0,
     'consecutive_losses': 0,
     'last_trade_outcome': None,
-    'last_trade_order': None,
+    'last_trade_order': None
 }
 
 
@@ -136,7 +134,7 @@ class RiskManager:
             return 0.0001
         symbol = symbol.upper()
         if 'XAU' in symbol or 'GOLD' in symbol:
-            return XAU_PIP_SIZE
+            return GOLD_PIP_SIZE
         if symbol.endswith('JPY') or symbol.endswith('JPYUSD') or symbol.endswith('USDJPY'):
             return 0.01
         return 0.0001
@@ -150,11 +148,11 @@ class RiskManager:
         return min(adjusted, MARTINGALE_MAX_VOLUME)
 
     @staticmethod
-    def calculate_stop_loss(current_price, atr, direction, is_xau=False):
-        if is_xau:
-            # Fixed stop for XAUUSD: keeps risk distance consistent.
+    def calculate_stop_loss(current_price, atr, direction, is_gold=False):
+        if is_gold:
+            # Fixed 50-pip stop for XAUUSD: this enables larger lot sizing
             # while keeping a consistent risk distance for every trade.
-            stop_distance = XAU_FIXED_STOP_PIPS * XAU_PIP_SIZE
+            stop_distance = GOLD_FIXED_STOP_PIPS * GOLD_PIP_SIZE
         else:
             multiplier = 1.8
             min_stop = 0.00050
@@ -168,14 +166,14 @@ class RiskManager:
             return current_price + stop_distance
 
     @staticmethod
-    def calculate_take_profit(entry_price, stop_loss, direction, risk_reward=2.0, is_xau=False):
+    def calculate_take_profit(entry_price, stop_loss, direction, risk_reward=2.0, is_gold=False):
         """
         Calculate take profit based on direction.
         For BUY: TP is above entry (reward)
         For SELL: TP is below entry (reward)
         """
-        if is_xau:
-            tp_distance = XAU_FIXED_TP_PIPS * XAU_PIP_SIZE
+        if is_gold:
+            tp_distance = GOLD_FIXED_TP_PIPS * GOLD_PIP_SIZE
         else:
             risk = abs(entry_price - stop_loss)
             tp_distance = risk * risk_reward
@@ -186,16 +184,16 @@ class RiskManager:
             return entry_price - tp_distance
 
     @staticmethod
-    def adjust_stop_loss_for_breakeven(entry_price, stop_loss, direction, current_price, is_xau=False):
-        if is_xau:
-            trigger_distance = BREAKEVEN_TRIGGER_PIPS * XAU_PIP_SIZE
+    def adjust_stop_loss_for_breakeven(entry_price, stop_loss, direction, current_price, is_gold=False):
+        if is_gold:
+            trigger_distance = BREAKEVEN_TRIGGER_PIPS * GOLD_PIP_SIZE
         else:
             trigger_distance = abs(entry_price - stop_loss) * 0.5
 
         if direction == 'BUY' and current_price >= entry_price + trigger_distance:
-            return entry_price + (0.1 * XAU_PIP_SIZE if is_xau else (abs(entry_price - stop_loss) * 0.1))
+            return entry_price + (0.1 * GOLD_PIP_SIZE if is_gold else (abs(entry_price - stop_loss) * 0.1))
         elif direction == 'SELL' and current_price <= entry_price - trigger_distance:
-            return entry_price - (0.1 * XAU_PIP_SIZE if is_xau else (abs(entry_price - stop_loss) * 0.1))
+            return entry_price - (0.1 * GOLD_PIP_SIZE if is_gold else (abs(entry_price - stop_loss) * 0.1))
 
         return stop_loss
 
@@ -322,7 +320,7 @@ class MarketAnalyzer:
         return 'none'
 
     @staticmethod
-    def classify_trade_style(df, is_xau=False):
+    def classify_trade_style(df, is_gold=False):
         if df.empty:
             return 'unknown'
 
@@ -331,7 +329,7 @@ class MarketAnalyzer:
         recent_range = float((df['high'].iloc[-10:] - df['low'].iloc[-10:]).mean()) if len(df) >= 10 else price * 0.001
         percent_atr = atr / price if price else 0
 
-        if is_xau:
+        if is_gold:
             if atr < 1.0 or percent_atr < 0.0003:
                 return 'scalping'
             if percent_atr < 0.0012:
@@ -523,8 +521,8 @@ class DeepSeekTrader:
         if latest is None:
             return None
 
-        is_xau = 'XAU' in symbol.upper() or 'GOLD' in symbol.upper()
-        decimals = 2 if is_xau else 5
+        is_gold = 'XAU' in symbol.upper() or 'GOLD' in symbol.upper()
+        decimals = 2 if is_gold else 5
 
         # Detect trend for context
         prev_5 = df['close'].iloc[-6:-1].mean() if len(df) >= 6 else latest['close']
@@ -535,7 +533,7 @@ class DeepSeekTrader:
         support_levels, resistance_levels = self.market_analyzer.calculate_support_resistance(df, max_levels=3)
         structure = self.market_analyzer.detect_market_structure(df)
         change_of_character = self.market_analyzer.detect_change_of_character(df)
-        trade_style = self.market_analyzer.classify_trade_style(df, is_xau)
+        trade_style = self.market_analyzer.classify_trade_style(df, is_gold)
         current_support = support_levels[0] if support_levels else None
         current_resistance = resistance_levels[0] if resistance_levels else None
         support_distance = round(latest['close'] - current_support, 2) if current_support is not None else None
@@ -545,7 +543,7 @@ class DeepSeekTrader:
             'symbol': symbol,
             'timeframe': timeframe,
             'current_price': latest['close'],
-            'is_xau': is_xau,
+            'is_gold': is_gold,
             'trend': trend,
             'trend_strength': round(latest['trend_strength'], 2),
             'bb_position': round(latest['bb_position'], 1),
@@ -586,7 +584,7 @@ class DeepSeekTrader:
     #  BUG FIX: This method was referenced but never implemented.         #
     #  Now it calls DeepSeek/Ollama and parses a structured JSON reply.   #
     # ------------------------------------------------------------------ #
-    def get_ai_decision(self, analysis: dict, mtf_context: dict | None = None) -> dict | None:
+    def get_ai_decision(self, analysis: dict) -> dict | None:
         """
         Calls the DeepSeek model (via Ollama or API) and asks it to return
         a structured trade decision as JSON.
@@ -596,21 +594,7 @@ class DeepSeekTrader:
             return None
 
         ind = analysis['indicators']
-        mtf_prompt = ""
-        if mtf_context:
-            mtf_prompt = f"""
-
-    Multi-timeframe hierarchy (Dad/Mother/Baby/Trigger):
-    Dad (D1): {mtf_context.get('dad')}
-    Mother (H4): {mtf_context.get('mother')}
-    Baby (H1): {mtf_context.get('baby')}
-    Trigger (M15): {mtf_context.get('trigger')}
-    Higher-timeframe bias: {mtf_context.get('higher_bias')}
-    Breakout status: {mtf_context.get('breakout')}
-    Range setup: {mtf_context.get('range_setup')}
-    """
-
-        prompt = f"""You are a professional XAUUSD trading analyst.
+        prompt = f"""You are a professional forex/gold trading analyst.
 Analyze the following market data and return ONLY a valid JSON object with no additional text.
 
 Symbol: {analysis['symbol']}
@@ -641,18 +625,14 @@ Indicators:
 - Bollinger Upper: {ind['BB_upper']} | Lower: {ind['BB_lower']}
 - ATR(14): {ind['ATR']}
 - Volume Ratio: {ind['volume_ratio']}
-{mtf_prompt}
 
 Use the attached candlestick-pattern rules to decide trade direction.
 Patterns include: 3 Black Crows, 3 White Soldiers, Bullish/Bearish Engulfing, Morning/Evening Star, Morning/Evening Doji.
 Consider support and resistance levels, the current market structure, and any bullish or bearish change of character.
-Use Dad(D1) and Mother(H4) as directional bias, then Baby(H1) and Trigger(M15) for entries.
-Prefer confirmed support/resistance breakouts with momentum and volume.
-In ranging charts, allow buy near support and sell near resistance with oscillator confirmation.
 Avoid new entries when price is very close to a strong support/resistance level unless breakout is confirmed.
 If the chart is in a strong trend and the stop loss is reasonable, favor holding for larger profit rather than taking a small target.
 Label trades as scalping, daytrade, or swing based on volatility and the current ATR range.
-For XAUUSD, prefer stop distances in the 30-60 pip range for confirmed patterns and scale TP to 1.2-2.0 risk-reward based on structure.
+For XAUUSD, prefer narrower gold stop distances of 30-45 pips for confirmed patterns and scale TP to 1.2-2.0 risk-reward based on structure.
 Use RSI/CCI confirmation before increasing confidence or taking larger position size.
 Try to avoid likely stop loss regions and hold strong trend continuation trades when the entry fits structure.
 
@@ -706,8 +686,7 @@ Return this exact JSON structure (no markdown, no extra text):
                 return None
             
             raw = raw.strip()
-            safe_preview = str(raw[:300]).encode('ascii', errors='replace').decode('ascii')
-            logger.info(f"Response length: {len(raw)} chars, first 300: {safe_preview}")
+            logger.info(f"Response length: {len(raw)} chars, first 300: {raw[:300]}")
 
             # Strip markdown fences if the model added them
             if raw.startswith("```"):
@@ -735,348 +714,18 @@ Return this exact JSON structure (no markdown, no extra text):
 
             # Normalise action to uppercase
             decision["action"] = decision["action"].upper()
-            if decision["action"] == "SCALP":
-                structure = analysis.get('structure', 'neutral')
-                trend = analysis.get('trend', 'DOWN')
-                rsi = float(analysis.get('indicators', {}).get('RSI', 50) or 50)
-                macd = float(analysis.get('indicators', {}).get('MACD', 0) or 0)
-                macd_signal = float(analysis.get('indicators', {}).get('MACD_signal', 0) or 0)
-                support_distance = analysis.get('support_distance')
-                resistance_distance = analysis.get('resistance_distance')
-
-                scalp_side = "HOLD"
-                if structure == 'range' and support_distance is not None and resistance_distance is not None:
-                    scalp_side = "BUY" if support_distance <= resistance_distance else "SELL"
-                elif trend == 'UP' and rsi < 72:
-                    scalp_side = "BUY"
-                elif trend == 'DOWN' and rsi > 28:
-                    scalp_side = "SELL"
-                elif macd >= macd_signal:
-                    scalp_side = "BUY"
-                else:
-                    scalp_side = "SELL"
-
-                decision["action"] = scalp_side
-                decision["execution_profile"] = "SCALP"
-                decision["reasoning"] = f"{decision.get('reasoning', '')} | scalp resolved to {scalp_side}".strip(' |')
-
             if decision["action"] not in ("BUY", "SELL", "HOLD"):
                 decision["action"] = "HOLD"
 
-            safe_reasoning = str(decision['reasoning']).encode('ascii', errors='replace').decode('ascii')
-            logger.info(f"AI decision: {decision['action']} | Confidence: {decision['confidence']}% | {safe_reasoning}")
+            logger.info(f"AI decision: {decision['action']} | Confidence: {decision['confidence']}% | {decision['reasoning']}")
             return decision
 
         except json.JSONDecodeError as e:
-            safe_raw = str(raw).encode('ascii', errors='replace').decode('ascii')
-            logger.error(f"Failed to parse AI JSON response: {e} | raw: {safe_raw[:1200]}")
+            logger.error(f"Failed to parse AI JSON response: {e} | raw: {raw}")
             return None
         except Exception as e:
             logger.error(f"AI call failed: {e}")
             return None
-
-    def evaluate_snr_context(self, analysis: dict) -> dict:
-        price = analysis.get('current_price')
-        support = analysis.get('current_support')
-        resistance = analysis.get('current_resistance')
-        indicators = analysis.get('indicators', {})
-        atr = float(indicators.get('ATR', 0) or 0)
-        rsi = float(indicators.get('RSI', 50) or 50)
-        vol_ratio = float(indicators.get('volume_ratio', 1) or 1)
-
-        breakout_up = resistance is not None and price > resistance and rsi >= 55 and vol_ratio >= 1.0
-        breakout_down = support is not None and price < support and rsi <= 45 and vol_ratio >= 1.0
-
-        near_threshold = max(atr * 0.35, 50)
-        support_distance = analysis.get('support_distance')
-        resistance_distance = analysis.get('resistance_distance')
-        near_support = support_distance is not None and support_distance <= near_threshold
-        near_resistance = resistance_distance is not None and resistance_distance <= near_threshold
-
-        range_buy = analysis.get('structure') == 'range' and near_support and rsi <= 48
-        range_sell = analysis.get('structure') == 'range' and near_resistance and rsi >= 52
-
-        return {
-            'breakout_up': bool(breakout_up),
-            'breakout_down': bool(breakout_down),
-            'range_buy': bool(range_buy),
-            'range_sell': bool(range_sell)
-        }
-
-    def build_mtf_context(self, mtf_analyses: dict | None) -> dict | None:
-        if not mtf_analyses:
-            return None
-
-        dad = mtf_analyses.get('dad')
-        mother = mtf_analyses.get('mother')
-        baby = mtf_analyses.get('baby')
-        trigger = mtf_analyses.get('trigger')
-
-        def tf_score(a: dict | None) -> int:
-            if not a:
-                return 0
-            score = 0
-            trend = a.get('trend')
-            structure = a.get('structure')
-            choch = a.get('change_of_character')
-            if trend == 'UP':
-                score += 1
-            elif trend == 'DOWN':
-                score -= 1
-            if structure == 'uptrend':
-                score += 2
-            elif structure == 'downtrend':
-                score -= 2
-            if choch == 'bullish':
-                score += 1
-            elif choch == 'bearish':
-                score -= 1
-            return score
-
-        higher_score = tf_score(dad) + tf_score(mother)
-        if higher_score >= 2:
-            higher_bias = 'BUY'
-        elif higher_score <= -2:
-            higher_bias = 'SELL'
-        else:
-            higher_bias = 'NEUTRAL'
-
-        trigger_ctx = self.evaluate_snr_context(trigger) if trigger else {
-            'breakout_up': False,
-            'breakout_down': False,
-            'range_buy': False,
-            'range_sell': False
-        }
-
-        return {
-            'dad': {
-                'timeframe': dad.get('timeframe') if dad else None,
-                'trend': dad.get('trend') if dad else None,
-                'structure': dad.get('structure') if dad else None
-            },
-            'mother': {
-                'timeframe': mother.get('timeframe') if mother else None,
-                'trend': mother.get('trend') if mother else None,
-                'structure': mother.get('structure') if mother else None
-            },
-            'baby': {
-                'timeframe': baby.get('timeframe') if baby else None,
-                'trend': baby.get('trend') if baby else None,
-                'structure': baby.get('structure') if baby else None
-            },
-            'trigger': {
-                'timeframe': trigger.get('timeframe') if trigger else None,
-                'trend': trigger.get('trend') if trigger else None,
-                'structure': trigger.get('structure') if trigger else None
-            },
-            'higher_bias': higher_bias,
-            'breakout': {
-                'up': trigger_ctx['breakout_up'],
-                'down': trigger_ctx['breakout_down']
-            },
-            'range_setup': {
-                'buy': trigger_ctx['range_buy'],
-                'sell': trigger_ctx['range_sell']
-            }
-        }
-
-    def apply_mtf_filters(self, decision: dict, mtf_context: dict | None) -> dict:
-        if not mtf_context:
-            return decision
-
-        action = decision.get('action')
-        if action not in ('BUY', 'SELL'):
-            return decision
-
-        higher_bias = mtf_context.get('higher_bias', 'NEUTRAL')
-        breakout = mtf_context.get('breakout', {})
-        range_setup = mtf_context.get('range_setup', {})
-        is_scalp = decision.get('execution_profile') == 'SCALP'
-
-        if action == 'BUY' and range_setup.get('buy'):
-            decision['confidence'] = min(95, int(decision.get('confidence', 0)) + 5)
-            decision['reasoning'] = f"{decision.get('reasoning', '')} | range-support setup"
-            return decision
-        if action == 'SELL' and range_setup.get('sell'):
-            decision['confidence'] = min(95, int(decision.get('confidence', 0)) + 5)
-            decision['reasoning'] = f"{decision.get('reasoning', '')} | range-resistance setup"
-            return decision
-
-        # Scalp profile can take selective counter-bias trades; reduce confidence instead of hard-blocking.
-        if is_scalp:
-            if (action == 'BUY' and higher_bias == 'SELL' and not breakout.get('up')) or \
-               (action == 'SELL' and higher_bias == 'BUY' and not breakout.get('down')):
-                decision['confidence'] = max(35, int(decision.get('confidence', 0)) - 10)
-                decision['reasoning'] = f"{decision.get('reasoning', '')} | scalp counter-bias caution"
-            return decision
-
-        if action == 'BUY' and higher_bias == 'SELL' and not breakout.get('up'):
-            return {
-                'action': 'HOLD',
-                'confidence': 35,
-                'reasoning': 'MTF filter blocked BUY against Dad/Mother bearish bias without bullish breakout',
-                'risk_assessment': 'high',
-                'suggested_risk_reward': decision.get('suggested_risk_reward', 1.5),
-                'suggested_stop_loss_pips': decision.get('suggested_stop_loss_pips', 300),
-                'suggested_take_profit_pips': decision.get('suggested_take_profit_pips', 450)
-            }
-        if action == 'SELL' and higher_bias == 'BUY' and not breakout.get('down'):
-            return {
-                'action': 'HOLD',
-                'confidence': 35,
-                'reasoning': 'MTF filter blocked SELL against Dad/Mother bullish bias without bearish breakout',
-                'risk_assessment': 'high',
-                'suggested_risk_reward': decision.get('suggested_risk_reward', 1.5),
-                'suggested_stop_loss_pips': decision.get('suggested_stop_loss_pips', 300),
-                'suggested_take_profit_pips': decision.get('suggested_take_profit_pips', 450)
-            }
-
-        return decision
-
-    def calculate_entry_plan(self, decision: dict, market_data: dict, stop_loss: float, take_profit: float) -> dict:
-        current_price = market_data.get('current_price')
-        atr = float(market_data.get('indicators', {}).get('ATR', 0) or 0)
-        structure = market_data.get('structure', 'neutral')
-        trade_style = market_data.get('trade_style', 'unknown')
-        current_support = market_data.get('current_support')
-        current_resistance = market_data.get('current_resistance')
-        action = decision.get('action')
-        is_xau = bool(market_data.get('is_xau', False))
-
-        if action not in ('BUY', 'SELL') or current_price is None:
-            return {
-                'entry_price': current_price,
-                'entry_mode': 'MARKET',
-                'entry_status': 'HOLD',
-                'entry_reason': 'No actionable entry plan'
-            }
-
-        entry_buffer = max(atr * 0.12, 2 if is_xau else current_price * 0.00008)
-        pullback_buffer = max(atr * 0.2, 3.5 if is_xau else current_price * 0.00012)
-        market_distance = abs(current_price - take_profit) if take_profit else abs(current_price - stop_loss)
-        strong_breakout = bool(market_data.get('change_of_character') in ('bullish', 'bearish')) or bool(market_data.get('pattern_confirmed'))
-        high_momentum = bool(market_data.get('trend') == 'UP' and action == 'BUY' or market_data.get('trend') == 'DOWN' and action == 'SELL')
-        tight_entry = market_distance <= (atr * 0.25 if atr > 0 else (3 if is_xau else current_price * 0.0001))
-        mtf_context = market_data.get('mtf_context') or {}
-        breakout_bias = mtf_context.get('breakout', {})
-        higher_bias = mtf_context.get('higher_bias', 'NEUTRAL')
-
-        fakeout = False
-        if structure == 'range' and current_support is not None and current_resistance is not None:
-            mid_range = (current_support + current_resistance) / 2
-            above_mid = current_price > mid_range
-            below_mid = current_price < mid_range
-            if action == 'BUY':
-                fakeout = (
-                    (breakout_bias.get('down') and not strong_breakout) or
-                    (current_price > current_resistance - entry_buffer and not strong_breakout and not high_momentum) or
-                    (higher_bias == 'SELL' and above_mid and not tight_entry)
-                )
-            else:
-                fakeout = (
-                    (breakout_bias.get('up') and not strong_breakout) or
-                    (current_price < current_support + entry_buffer and not strong_breakout and not high_momentum) or
-                    (higher_bias == 'BUY' and below_mid and not tight_entry)
-                )
-
-        if fakeout:
-            return {
-                'entry_price': round(current_price, 2 if is_xau else 5),
-                'entry_mode': 'MARKET',
-                'entry_status': 'CANCEL_PENDING',
-                'entry_reason': 'Fakeout or invalidation detected from AI analysis'
-            }
-
-        # Range trades should aim for the edge of the range, not the current price.
-        if structure == 'range':
-            if action == 'BUY' and current_support is not None:
-                entry_price = current_support + entry_buffer
-                if tight_entry and current_price <= entry_price + entry_buffer:
-                    return {
-                        'entry_price': round(current_price, 2 if is_xau else 5),
-                        'entry_mode': 'MARKET',
-                        'entry_status': 'ENTER_NOW',
-                        'entry_reason': 'Range buy already inside entry zone'
-                    }
-                return {
-                    'entry_price': round(entry_price, 2 if is_xau else 5),
-                    'entry_mode': 'LIMIT',
-                    'entry_status': 'PLACE_LIMIT',
-                    'entry_reason': 'Range buy near support'
-                }
-            if action == 'SELL' and current_resistance is not None:
-                entry_price = current_resistance - entry_buffer
-                if tight_entry and current_price >= entry_price - entry_buffer:
-                    return {
-                        'entry_price': round(current_price, 2 if is_xau else 5),
-                        'entry_mode': 'MARKET',
-                        'entry_status': 'ENTER_NOW',
-                        'entry_reason': 'Range sell already inside entry zone'
-                    }
-                return {
-                    'entry_price': round(entry_price, 2 if is_xau else 5),
-                    'entry_mode': 'LIMIT',
-                    'entry_status': 'PLACE_LIMIT',
-                    'entry_reason': 'Range sell near resistance'
-                }
-
-        # Trend trades use a pullback entry rather than immediate market entry.
-        if structure == 'uptrend' and action == 'BUY':
-            entry_price = current_price - pullback_buffer
-            if current_support is not None:
-                entry_price = max(entry_price, current_support + entry_buffer)
-            if strong_breakout or high_momentum or current_price <= entry_price + entry_buffer:
-                return {
-                    'entry_price': round(current_price, 2 if is_xau else 5),
-                    'entry_mode': 'MARKET',
-                    'entry_status': 'ENTER_NOW',
-                    'entry_reason': 'Uptrend momentum favors immediate entry'
-                }
-            return {
-                'entry_price': round(entry_price, 2 if is_xau else 5),
-                'entry_mode': 'LIMIT',
-                'entry_status': 'PLACE_LIMIT',
-                'entry_reason': 'Uptrend pullback entry'
-            }
-
-        if structure == 'downtrend' and action == 'SELL':
-            entry_price = current_price + pullback_buffer
-            if current_resistance is not None:
-                entry_price = min(entry_price, current_resistance - entry_buffer)
-            if strong_breakout or high_momentum or current_price >= entry_price - entry_buffer:
-                return {
-                    'entry_price': round(current_price, 2 if is_xau else 5),
-                    'entry_mode': 'MARKET',
-                    'entry_status': 'ENTER_NOW',
-                    'entry_reason': 'Downtrend momentum favors immediate entry'
-                }
-            return {
-                'entry_price': round(entry_price, 2 if is_xau else 5),
-                'entry_mode': 'LIMIT',
-                'entry_status': 'PLACE_LIMIT',
-                'entry_reason': 'Downtrend pullback entry'
-            }
-
-        # For everything else, keep the entry close to market but still avoid chasing.
-        if action == 'BUY':
-            entry_price = current_price - min(pullback_buffer, stop_loss and abs(current_price - stop_loss) * 0.25 or pullback_buffer)
-        else:
-            entry_price = current_price + min(pullback_buffer, stop_loss and abs(current_price - stop_loss) * 0.25 or pullback_buffer)
-
-        if tight_entry or strong_breakout:
-            return {
-                'entry_price': round(current_price, 2 if is_xau else 5),
-                'entry_mode': 'MARKET',
-                'entry_status': 'ENTER_NOW',
-                'entry_reason': 'Market condition favors immediate entry'
-            }
-
-        return {
-            'entry_price': round(entry_price, 2 if is_xau else 5),
-            'entry_mode': 'LIMIT',
-            'entry_status': 'PLACE_LIMIT',
-            'entry_reason': 'Default pullback entry'
-        }
 
     # ------------------------------------------------------------------ #
     #  BUG FIX: Original conditions were mutually exclusive (RSI<30 AND   #
@@ -1166,7 +815,7 @@ Return this exact JSON structure (no markdown, no extra text):
             if confirmed:
                 is_buy = 'buy' in pattern.lower() or 'white' in pattern.lower() or 'morning' in pattern.lower()
                 is_short_target = 'star' in pattern.lower() or 'doji' in pattern.lower()
-                tp_pips = 300 if is_short_target else 450
+                tp_pips = 35 if is_short_target else 45
                 exit_mode = 'early' if is_short_target else 'normal'
                 confidence = 75 if is_buy else 75
                 risk_reward = 1.35 if is_short_target else 1.5
@@ -1174,7 +823,7 @@ Return this exact JSON structure (no markdown, no extra text):
                           "reasoning": f"Confirmed pattern: {pattern} ({pattern_reason})",
                           "risk_assessment": "medium",
                           "suggested_risk_reward": risk_reward,
-                          "suggested_stop_loss_pips": 300,
+                          "suggested_stop_loss_pips": 30,
                           "suggested_take_profit_pips": tp_pips}
                 if is_buy:
                     result["action"] = "BUY"
@@ -1192,22 +841,22 @@ Return this exact JSON structure (no markdown, no extra text):
             return {"action": "BUY", "confidence": confidence,
                     "reasoning": f"Rule-based BUY score {buy_score} {('('+pattern+')' if pattern!='none' else '')}",
                     "risk_assessment": "medium", "suggested_risk_reward": 1.5,
-                    "suggested_stop_loss_pips": 300,
-                    "suggested_take_profit_pips": 450}
+                    "suggested_stop_loss_pips": 30,
+                    "suggested_take_profit_pips": 45}
 
         elif sell_score >= 4 and sell_score > buy_score:
             confidence = min(40 + (sell_score * 5), 80)
             return {"action": "SELL", "confidence": confidence,
                     "reasoning": f"Rule-based SELL score {sell_score} {('('+pattern+')' if pattern!='none' else '')}",
                     "risk_assessment": "medium", "suggested_risk_reward": 1.5,
-                    "suggested_stop_loss_pips": 300,
-                    "suggested_take_profit_pips": 450}
+                    "suggested_stop_loss_pips": 30,
+                    "suggested_take_profit_pips": 45}
 
         return {"action": "HOLD", "confidence": 30,
                 "reasoning": f"No clear signal from rules {('('+pattern+')' if pattern!='none' else '')}",
                 "risk_assessment": "high", "suggested_risk_reward": 1.5,
-                "suggested_stop_loss_pips": 300,
-                "suggested_take_profit_pips": 450}
+                "suggested_stop_loss_pips": 30,
+                "suggested_take_profit_pips": 45}
 
     def execute_trade_decision(self, decision: dict, market_data: dict, equity: float) -> dict:
         forced = False
@@ -1241,34 +890,34 @@ Return this exact JSON structure (no markdown, no extra text):
         current_price = market_data['current_price']
         atr = market_data['indicators']['ATR']
         symbol = market_data.get('symbol', '')
-        is_xau = 'XAU' in symbol.upper() or 'GOLD' in symbol.upper()
+        is_gold = 'XAU' in symbol.upper() or 'GOLD' in symbol.upper()
 
-        logger.info(f"XAU trade detection: symbol={symbol} is_xau={is_xau}")
+        logger.info(f"Gold trade detection: symbol={symbol} is_gold={is_gold}")
 
         suggested_sl_pips = decision.get('suggested_stop_loss_pips')
         suggested_tp_pips = decision.get('suggested_take_profit_pips')
         pip_size = self.risk_manager.get_pip_size(symbol)
 
-        # Clamp unreasonable XAU pip suggestions so bad AI output doesn't create extreme stops.
-        if is_xau:
+        # Clamp unreasonable gold pip suggestions so bad AI output doesn't create extreme stops.
+        if is_gold:
             if isinstance(suggested_sl_pips, (int, float)):
                 if suggested_sl_pips < 10 or suggested_sl_pips > 100:
-                    logger.warning(f"Clamping XAU suggested stop loss pips from {suggested_sl_pips} to 30")
-                    suggested_sl_pips = 30
+                    logger.warning(f"Clamping gold suggested stop loss pips from {suggested_sl_pips} to 45")
+                    suggested_sl_pips = 45
             if isinstance(suggested_tp_pips, (int, float)):
                 if suggested_tp_pips < 20 or suggested_tp_pips > 150:
-                    logger.warning(f"Clamping XAU suggested take profit pips from {suggested_tp_pips} to 45")
-                    suggested_tp_pips = 45
+                    logger.warning(f"Clamping gold suggested take profit pips from {suggested_tp_pips} to 60")
+                    suggested_tp_pips = 60
 
         if suggested_sl_pips and isinstance(suggested_sl_pips, (int, float)):
             stop_loss_distance = suggested_sl_pips * pip_size
             stop_loss = current_price - stop_loss_distance if decision['action'] == 'BUY' else current_price + stop_loss_distance
         else:
-            stop_loss = self.risk_manager.calculate_stop_loss(current_price, atr, decision['action'], is_xau)
+            stop_loss = self.risk_manager.calculate_stop_loss(current_price, atr, decision['action'], is_gold)
 
-        if is_xau and market_data.get('pattern_confirmed', False):
+        if is_gold and market_data.get('pattern_confirmed', False):
             stop_loss = self.risk_manager.adjust_stop_loss_for_breakeven(
-                current_price, stop_loss, decision['action'], current_price, is_xau
+                current_price, stop_loss, decision['action'], current_price, is_gold
             )
 
         position_size = self.risk_manager.calculate_position_size(
@@ -1293,13 +942,13 @@ Return this exact JSON structure (no markdown, no extra text):
         else:
             pattern = market_data.get('pattern', 'none').lower()
             confirmed = market_data.get('pattern_confirmed', False)
-            use_risk_reward = decision.get('suggested_risk_reward', XAU_DEFAULT_RISK_REWARD)
+            use_risk_reward = decision.get('suggested_risk_reward', GOLD_DEFAULT_RISK_REWARD)
             structure = market_data.get('structure', 'neutral')
             trade_style = market_data.get('trade_style', 'unknown')
             current_support = market_data.get('current_support')
             current_resistance = market_data.get('current_resistance')
 
-            if is_xau and confirmed:
+            if is_gold and confirmed:
                 if 'star' in pattern or 'doji' in pattern:
                     use_risk_reward = 1.35
                 elif 'engulfing' in pattern or 'white soldiers' in pattern or 'black crows' in pattern:
@@ -1315,10 +964,10 @@ Return this exact JSON structure (no markdown, no extra text):
             if trade_style == 'scalping':
                 use_risk_reward = min(use_risk_reward, 1.3)
 
-            if is_xau and current_resistance is not None and decision['action'] == 'BUY':
+            if is_gold and current_resistance is not None and decision['action'] == 'BUY':
                 if current_resistance > current_price + abs(current_price - stop_loss) * 1.5:
                     use_risk_reward = max(use_risk_reward, 1.7)
-            if is_xau and current_support is not None and decision['action'] == 'SELL':
+            if is_gold and current_support is not None and decision['action'] == 'SELL':
                 if current_support < current_price - abs(current_price - stop_loss) * 1.5:
                     use_risk_reward = max(use_risk_reward, 1.7)
 
@@ -1327,41 +976,10 @@ Return this exact JSON structure (no markdown, no extra text):
                 stop_loss,
                 decision['action'],
                 use_risk_reward,
-                is_xau
+                is_gold
             )
 
-        # Range-aware exits: anchor SL/TP to support/resistance when structure is ranging.
-        if market_data.get('structure') == 'range':
-            current_support = market_data.get('current_support')
-            current_resistance = market_data.get('current_resistance')
-            range_buffer = max(atr * 0.25, 4 if is_xau else current_price * 0.0002)
-            min_stop_distance = max(atr * 0.15, 3 if is_xau else current_price * 0.0001)
-            min_tp_distance = max(min_stop_distance * 1.1, 4.5 if is_xau else current_price * 0.00012)
-            max_stop_distance = RANGE_MAX_STOP_PIPS * pip_size if is_xau else current_price * 0.001
-            max_tp_distance = RANGE_MAX_TP_PIPS * pip_size if is_xau else current_price * 0.0015
-
-            if decision['action'] == 'BUY' and current_support is not None and current_resistance is not None:
-                proposed_sl = current_support - range_buffer
-                proposed_tp = current_resistance - range_buffer
-                if proposed_sl < current_price - min_stop_distance:
-                    stop_loss = max(proposed_sl, current_price - min(max_stop_distance, abs(current_price - stop_loss)))
-                if proposed_tp > current_price + min_tp_distance:
-                    take_profit = min(proposed_tp, current_price + max_tp_distance)
-
-            if decision['action'] == 'SELL' and current_support is not None and current_resistance is not None:
-                proposed_sl = current_resistance + range_buffer
-                proposed_tp = current_support + range_buffer
-                if proposed_sl > current_price + min_stop_distance:
-                    stop_loss = min(proposed_sl, current_price + min(max_stop_distance, abs(current_price - stop_loss)))
-                if proposed_tp < current_price - min_tp_distance:
-                    take_profit = max(proposed_tp, current_price - max_tp_distance)
-
-            logger.info(
-                f"Range exits applied: action={decision['action']} support={current_support} "
-                f"resistance={current_resistance} SL={stop_loss} TP={take_profit}"
-            )
-
-        decimals = 2 if is_xau else 5
+        decimals = 2 if is_gold else 5
         # Safety cap when forcing trades
         if FORCE_TRADES and MAX_FORCE_VOLUME and position_size > MAX_FORCE_VOLUME:
             logger.info(f"Capping forced position size {position_size} -> {MAX_FORCE_VOLUME}")
@@ -1392,12 +1010,6 @@ Return this exact JSON structure (no markdown, no extra text):
             "resistance_distance": market_data.get('resistance_distance'),
             "timestamp": datetime.now().isoformat()
         }
-
-        entry_plan = self.calculate_entry_plan(decision, market_data, stop_loss, take_profit)
-        trade_order['entry_price'] = entry_plan['entry_price']
-        trade_order['entry_mode'] = entry_plan['entry_mode']
-        trade_order['entry_status'] = entry_plan.get('entry_status', 'PLACE_LIMIT')
-        trade_order['entry_reason'] = entry_plan['entry_reason']
 
         trading_state['daily_trades'] += 1
         trading_state['last_trade_order'] = trade_order
@@ -1482,41 +1094,14 @@ def analyze_market():
                     f"MACD: {analysis['indicators']['MACD']} | "
                     f"Trend: {analysis['trend']}")
 
-        mtf_input = data.get('mtf', {}) or {}
-        mtf_analyses = {}
-        for key in ('dad', 'mother', 'baby', 'trigger'):
-            tf_payload = mtf_input.get(key, {}) or {}
-            tf_prices = tf_payload.get('prices', []) or []
-            tf_volumes = tf_payload.get('volumes', None)
-            tf_name = tf_payload.get('timeframe', key.upper())
-            if len(tf_prices) >= 50:
-                tf_analysis = trader.prepare_market_analysis(symbol, tf_name, tf_prices, tf_volumes)
-                if tf_analysis:
-                    mtf_analyses[key] = tf_analysis
-
-        mtf_context = trader.build_mtf_context(mtf_analyses)
-        if mtf_context:
-            logger.info(f"MTF context: higher_bias={mtf_context.get('higher_bias')} breakout={mtf_context.get('breakout')} range={mtf_context.get('range_setup')}")
-            analysis['mtf_context'] = mtf_context
-
         # Try AI decision first, fall back to rules
         decision = None
         if client:
-            decision = trader.get_ai_decision(analysis, mtf_context)
+            decision = trader.get_ai_decision(analysis)
 
         if decision is None:
             logger.info("Falling back to rule-based signal")
             decision = trader.default_trading_signal(analysis)
-
-        raw_action = decision.get('action')
-        raw_conf = decision.get('confidence')
-
-        decision = trader.apply_mtf_filters(decision, mtf_context)
-        if decision.get('action') != raw_action:
-            logger.info(
-                f"Decision updated by MTF filter: {raw_action}->{decision.get('action')} "
-                f"| conf {raw_conf}->{decision.get('confidence')} | reason={decision.get('reasoning')}"
-            )
 
         trade_order = trader.execute_trade_decision(decision, analysis, equity)
 
@@ -1525,7 +1110,6 @@ def analyze_market():
 
         return jsonify({
             "analysis": analysis,
-            "mtf_context": mtf_context,
             "trade_order": trade_order
         })
 

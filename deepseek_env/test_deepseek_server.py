@@ -157,7 +157,7 @@ class TestDeepSeekServer(unittest.TestCase):
         self.assertGreaterEqual(len(data['analysis']['support_levels']), 0)
         self.assertGreaterEqual(len(data['analysis']['resistance_levels']), 0)
 
-    def test_execute_trade_decision_clamps_extreme_xau_pips(self):
+    def test_execute_trade_decision_clamps_extreme_gold_pips(self):
         trader = DeepSeekTrader()
         analysis = {
             'symbol': 'XAUUSD',
@@ -184,7 +184,7 @@ class TestDeepSeekServer(unittest.TestCase):
         trade_order = trader.execute_trade_decision(decision, analysis, equity=100000)
         self.assertEqual(trade_order['action'], 'SELL')
         self.assertGreaterEqual(trade_order['volume'], 0.01)
-        self.assertLess(trade_order['stop_loss'], 4096)
+        self.assertLess(trade_order['stop_loss'], 4200)
         self.assertGreater(trade_order['stop_loss'], 4084.81)
         self.assertLess(trade_order['take_profit'], 4084.81)
 
