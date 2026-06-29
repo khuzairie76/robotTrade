@@ -43,6 +43,9 @@ XAU_MAX_LIMIT_ENTRY_GAP_PIPS = 35
 XAU_RANGE_MAX_TP_PIPS = 80
 XAU_DAYTRADE_MAX_TP_PIPS = 90
 XAU_SWING_MAX_TP_PIPS = 120
+XAU_SANITY_MIN = float(os.getenv('XAU_SANITY_MIN', '2500'))
+XAU_SANITY_MAX = float(os.getenv('XAU_SANITY_MAX', '5000'))
+MAX_PRICE_DRIFT_VS_QUOTE = float(os.getenv('MAX_PRICE_DRIFT_VS_QUOTE', '0.03'))
 
 # Signal stability controls (without bar-close locking)
 SIGNAL_CONFIRMATION_REQUIRED = 2
@@ -1670,6 +1673,31 @@ def analyze_market():
         if not prices or len(prices) < 50:
             logger.warning(f"Insufficient price data: {len(prices)} bars")
             return jsonify({"trade_order": {"action": "HOLD", "reason": f"Need 50+ bars, got {len(prices)}"}})
+
+        # Defensive sanity checks to reject synthetic or mismatched price feeds.
+        try:
+            last_close = float(prices[-1][3])
+        except Exception:
+            return jsonify({"trade_order": {"action": "HOLD", "reason": "Invalid price payload format"}})
+
+        symbol_upper = str(symbol).upper()
+        is_xau_symbol = ('XAU' in symbol_upper or 'GOLD' in symbol_upper)
+        if is_xau_symbol and (last_close < XAU_SANITY_MIN or last_close > XAU_SANITY_MAX):
+            logger.warning(
+                f"Rejected payload: XAU close out of sanity band ({last_close}) not in [{XAU_SANITY_MIN}, {XAU_SANITY_MAX}]"
+            )
+            return jsonify({"trade_order": {"action": "HOLD", "reason": "Rejected: XAU price outside sanity band"}})
+
+        bid = data.get('bid')
+        ask = data.get('ask')
+        if isinstance(bid, (int, float)) and isinstance(ask, (int, float)) and bid > 0 and ask > 0:
+            mid = (float(bid) + float(ask)) / 2.0
+            drift = abs(last_close - mid) / mid if mid > 0 else 0
+            if drift > MAX_PRICE_DRIFT_VS_QUOTE:
+                logger.warning(
+                    f"Rejected payload: close-vs-quote drift too high close={last_close} mid={mid} drift={drift:.3%}"
+                )
+                return jsonify({"trade_order": {"action": "HOLD", "reason": "Rejected: close/quote drift too high"}})
 
         prices_ordered = prices
         volumes_ordered = volumes
