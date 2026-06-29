@@ -43,6 +43,9 @@ XAU_MAX_LIMIT_ENTRY_GAP_PIPS = 35
 XAU_RANGE_MAX_TP_PIPS = 80
 XAU_DAYTRADE_MAX_TP_PIPS = 90
 XAU_SWING_MAX_TP_PIPS = 120
+XAU_RANGE_MAX_STOP_PIPS = 70
+XAU_DAYTRADE_MAX_STOP_PIPS = 70
+XAU_SWING_MAX_STOP_PIPS = 90
 XAU_MIN_LOGIC_STOP_PIPS = 18
 XAU_MIN_SCALP_LOGIC_STOP_PIPS = 10
 XAU_MIN_LOGIC_TP_PIPS = 16
@@ -567,8 +570,13 @@ class DeepSeekTrader:
         structure = self.market_analyzer.detect_market_structure(df)
         change_of_character = self.market_analyzer.detect_change_of_character(df)
         trade_style = self.market_analyzer.classify_trade_style(df, is_xau)
-        current_support = support_levels[0] if support_levels else None
-        current_resistance = resistance_levels[0] if resistance_levels else None
+        current_price = float(latest['close'])
+
+        # Use nearest actionable S/R around current price, not far historical extremes.
+        supports_below = [s for s in support_levels if s < current_price]
+        resistances_above = [r for r in resistance_levels if r > current_price]
+        current_support = max(supports_below) if supports_below else (max(support_levels) if support_levels else None)
+        current_resistance = min(resistances_above) if resistances_above else (min(resistance_levels) if resistance_levels else None)
         support_distance = round(latest['close'] - current_support, 2) if current_support is not None else None
         resistance_distance = round(current_resistance - latest['close'], 2) if current_resistance is not None else None
 
@@ -1545,6 +1553,25 @@ Return this exact JSON structure (no markdown, no extra text):
                 if resistance_stop_distance > stop_distance:
                     stop_distance = resistance_stop_distance
                     logger.info(f"SELL stop widened to sit above resistance by buffer: {stop_distance / pip_size:.1f} pips")
+
+            # Hard cap stop distance by trade style so SL cannot become unreasonably wide.
+            max_stop_pips = RANGE_MAX_STOP_PIPS
+            if is_scalp_profile or trade_style == 'scalping':
+                max_stop_pips = SCALP_MAX_SL_PIPS
+            elif structure == 'range':
+                max_stop_pips = XAU_RANGE_MAX_STOP_PIPS
+            elif trade_style == 'daytrade':
+                max_stop_pips = XAU_DAYTRADE_MAX_STOP_PIPS
+            elif trade_style == 'swing':
+                max_stop_pips = XAU_SWING_MAX_STOP_PIPS
+
+            max_stop_distance = max_stop_pips * pip_size
+            if stop_distance > max_stop_distance:
+                logger.warning(
+                    f"Capping XAU stop distance from {stop_distance / pip_size:.1f} to "
+                    f"{max_stop_pips:.1f} pips (style={trade_style}, structure={structure})"
+                )
+                stop_distance = max_stop_distance
 
             min_rr = XAU_DEFAULT_MIN_RR
             max_rr = XAU_DEFAULT_MAX_RR
