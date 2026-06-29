@@ -43,6 +43,13 @@ XAU_MAX_LIMIT_ENTRY_GAP_PIPS = 35
 XAU_RANGE_MAX_TP_PIPS = 80
 XAU_DAYTRADE_MAX_TP_PIPS = 90
 XAU_SWING_MAX_TP_PIPS = 120
+XAU_MIN_LOGIC_STOP_PIPS = 18
+XAU_MIN_SCALP_LOGIC_STOP_PIPS = 10
+XAU_MIN_LOGIC_TP_PIPS = 16
+XAU_MIN_STOP_SPREAD_MULTIPLIER = 3.0
+XAU_MIN_TP_SPREAD_MULTIPLIER = 4.0
+XAU_DEFAULT_MIN_RR = 1.2
+XAU_DEFAULT_MAX_RR = 2.2
 XAU_SANITY_MIN = float(os.getenv('XAU_SANITY_MIN', '2500'))
 XAU_SANITY_MAX = float(os.getenv('XAU_SANITY_MAX', '5000'))
 MAX_PRICE_DRIFT_VS_QUOTE = float(os.getenv('MAX_PRICE_DRIFT_VS_QUOTE', '0.03'))
@@ -1379,6 +1386,14 @@ Return this exact JSON structure (no markdown, no extra text):
         suggested_sl_pips = decision.get('suggested_stop_loss_pips')
         suggested_tp_pips = decision.get('suggested_take_profit_pips')
         pip_size = self.risk_manager.get_pip_size(symbol)
+        bid = market_data.get('bid')
+        ask = market_data.get('ask')
+        spread = market_data.get('spread')
+        if not isinstance(spread, (int, float)):
+            if isinstance(bid, (int, float)) and isinstance(ask, (int, float)):
+                spread = abs(float(ask) - float(bid))
+            else:
+                spread = 0.0
 
         if is_scalp_profile and is_xau:
             try:
@@ -1494,6 +1509,98 @@ Return this exact JSON structure (no markdown, no extra text):
                 use_risk_reward,
                 is_xau
             )
+
+        # Final AI + logic layer: keep AI intent, but reject impractical SL/TP geometry.
+        if is_xau and decision['action'] in ('BUY', 'SELL'):
+            action = decision['action']
+            structure = market_data.get('structure', 'neutral')
+            trade_style = market_data.get('trade_style', 'unknown')
+            current_support = market_data.get('current_support')
+            current_resistance = market_data.get('current_resistance')
+            stop_distance = abs(current_price - stop_loss)
+            tp_distance = abs(take_profit - current_price)
+
+            spread_floor_stop = float(spread) * XAU_MIN_STOP_SPREAD_MULTIPLIER
+            spread_floor_tp = float(spread) * XAU_MIN_TP_SPREAD_MULTIPLIER
+            atr_floor_stop = max(float(atr) * (0.22 if is_scalp_profile else 0.35), 0.0)
+            style_floor_stop_pips = XAU_MIN_SCALP_LOGIC_STOP_PIPS if (is_scalp_profile or trade_style == 'scalping') else XAU_MIN_LOGIC_STOP_PIPS
+            min_stop_distance = max(style_floor_stop_pips * pip_size, spread_floor_stop, atr_floor_stop)
+
+            if stop_distance < min_stop_distance:
+                logger.info(
+                    f"Widening XAU stop distance from {stop_distance / pip_size:.1f} to "
+                    f"{min_stop_distance / pip_size:.1f} pips (spread/ATR/style floor)"
+                )
+                stop_distance = min_stop_distance
+
+            # Place stop beyond nearby S/R with a small buffer when possible.
+            sr_buffer = max(4 * pip_size, float(atr) * 0.08)
+            if action == 'BUY' and isinstance(current_support, (int, float)) and current_support < current_price:
+                support_stop_distance = current_price - (float(current_support) - sr_buffer)
+                if support_stop_distance > stop_distance:
+                    stop_distance = support_stop_distance
+                    logger.info(f"BUY stop widened to sit below support by buffer: {stop_distance / pip_size:.1f} pips")
+            if action == 'SELL' and isinstance(current_resistance, (int, float)) and current_resistance > current_price:
+                resistance_stop_distance = (float(current_resistance) + sr_buffer) - current_price
+                if resistance_stop_distance > stop_distance:
+                    stop_distance = resistance_stop_distance
+                    logger.info(f"SELL stop widened to sit above resistance by buffer: {stop_distance / pip_size:.1f} pips")
+
+            min_rr = XAU_DEFAULT_MIN_RR
+            max_rr = XAU_DEFAULT_MAX_RR
+            if structure == 'range':
+                min_rr = 1.1
+                max_rr = 1.8
+            if is_scalp_profile or trade_style == 'scalping':
+                min_rr = 1.05
+                max_rr = 1.5
+            elif structure in ('uptrend', 'downtrend') and market_data.get('pattern_confirmed'):
+                min_rr = 1.3
+                max_rr = 2.4
+
+            min_tp_distance = max(
+                XAU_MIN_LOGIC_TP_PIPS * pip_size,
+                spread_floor_tp,
+                stop_distance * min_rr
+            )
+            max_tp_distance = stop_distance * max_rr
+
+            if tp_distance < min_tp_distance:
+                logger.info(
+                    f"Raising XAU TP distance from {tp_distance / pip_size:.1f} to "
+                    f"{min_tp_distance / pip_size:.1f} pips (min RR / spread floor)"
+                )
+                tp_distance = min_tp_distance
+            elif tp_distance > max_tp_distance:
+                logger.info(
+                    f"Reducing XAU TP distance from {tp_distance / pip_size:.1f} to "
+                    f"{max_tp_distance / pip_size:.1f} pips (max RR cap)"
+                )
+                tp_distance = max_tp_distance
+
+            # In ranges, prefer taking profit slightly before opposite boundary.
+            if structure == 'range' and not is_scalp_profile:
+                edge_buffer = max(5 * pip_size, float(atr) * 0.10)
+                if action == 'BUY' and isinstance(current_resistance, (int, float)) and current_resistance > current_price:
+                    range_tp_distance = (float(current_resistance) - edge_buffer) - current_price
+                    if range_tp_distance > 0:
+                        tp_distance = min(tp_distance, range_tp_distance)
+                if action == 'SELL' and isinstance(current_support, (int, float)) and current_support < current_price:
+                    range_tp_distance = current_price - (float(current_support) + edge_buffer)
+                    if range_tp_distance > 0:
+                        tp_distance = min(tp_distance, range_tp_distance)
+
+            # Re-apply a floor in case range cap reduced TP too aggressively.
+            floor_after_range = max(spread_floor_tp, stop_distance * min_rr)
+            if tp_distance < floor_after_range:
+                tp_distance = floor_after_range
+
+            if action == 'BUY':
+                stop_loss = current_price - stop_distance
+                take_profit = current_price + tp_distance
+            else:
+                stop_loss = current_price + stop_distance
+                take_profit = current_price - tp_distance
 
         # Range-aware exits: anchor SL/TP to support/resistance when structure is ranging.
         if market_data.get('structure') == 'range' and not is_scalp_profile:
@@ -1705,6 +1812,13 @@ def analyze_market():
         analysis = trader.prepare_market_analysis(symbol, timeframe, prices_ordered, volumes_ordered)
         if not analysis:
             return jsonify({"trade_order": {"action": "HOLD", "reason": "Analysis failed"}})
+
+        if isinstance(bid, (int, float)):
+            analysis['bid'] = float(bid)
+        if isinstance(ask, (int, float)):
+            analysis['ask'] = float(ask)
+        if isinstance(bid, (int, float)) and isinstance(ask, (int, float)):
+            analysis['spread'] = abs(float(ask) - float(bid))
 
         logger.info(f"Analysis for {symbol} @ {analysis['current_price']} | "
                     f"RSI: {analysis['indicators']['RSI']} | "
