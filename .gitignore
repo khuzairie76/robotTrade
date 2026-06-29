@@ -1,0 +1,40 @@
+# Python cache and bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Logs
+*.log
+
+# Local environment files
+.env
+.env.*
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# DeepSeek virtual environment contents
+# Keep the server script, ignore venv internals.
+deepseek_env/Include/
+deepseek_env/Lib/
+deepseek_env/Scripts/
+deepseek_env/share/
+deepseek_env/pyvenv.cfg
+deepseek_env/**/*.dist-info/
+deepseek_env/**/*.egg-info/
+deepseek_env/**/*.pyd
+deepseek_env/**/*.dll
+deepseek_env/**/*.exe
+deepseek_env/**/*.so
+deepseek_env/**/__pycache__/
+deepseek_env/*.log
+
+# Keep tracked source file(s) in deepseek_env
+!deepseek_env/DeepSeekServer.py

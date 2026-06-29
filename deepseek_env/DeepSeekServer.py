@@ -1,0 +1,1065 @@
+#!/usr/bin/env python3
+"""
+DeepSeek AI Trading Server for MT5 - GOLD Optimized
+FIXED VERSION: Added get_ai_decision, fixed signal logic, proper error handling
+"""
+
+import os
+import json
+import logging
+from datetime import datetime
+from flask import Flask, request, jsonify
+import numpy as np
+import pandas as pd
+from openai import OpenAI
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# Configuration
+DEEPSEEK_API_KEY = os.getenv('DEEPSEEK_API_KEY', 'your-api-key-here')
+DEEPSEEK_BASE_URL = os.getenv('DEEPSEEK_BASE_URL', 'http://localhost:11434/v1')
+RISK_PER_TRADE = 0.005
+MAX_DAILY_TRADES = 10
+SERVER_PORT = 5000
+MIN_CONFIDENCE = 0  # Set to 0 for testing, 60 for live trading
+
+# Gold-specific sizing: XAUUSD often uses 0.1 as one pip, so 40 pips = $4 for 0.01 lot.
+GOLD_PIP_SIZE = 0.1
+GOLD_FIXED_STOP_PIPS = 30
+GOLD_FIXED_TP_PIPS = 45
+GOLD_DEFAULT_RISK_REWARD = 1.5
+BREAKEVEN_TRIGGER_PIPS = 20
+
+# Model name — change to your Ollama model e.g. "deepseek-r1:7b" or "deepseek-coder"
+DEEPSEEK_MODEL = os.getenv('DEEPSEEK_MODEL', 'deepseek-r1:7b')
+# Force trading is disabled for live auto trading.
+FORCE_TRADES = False
+# Maximum lots when forcing trades (safety cap)
+MAX_FORCE_VOLUME = float(os.getenv('MAX_FORCE_VOLUME', '1.0'))
+# Martingale trade sizing when enabled after consecutive losses.
+MARTINGALE_ENABLED = True
+MARTINGALE_MULTIPLIER = 1.5
+MARTINGALE_MAX_LEVEL = 3
+MARTINGALE_MAX_VOLUME = float(os.getenv('MARTINGALE_MAX_VOLUME', '1.0'))
+
+# Pattern-based weighting model for historical trade outcomes
+pattern_scores = {}
+PATTERN_WEIGHT_DECAY = 0.9
+PATTERN_WEIGHT_STEP = 1.0
+PATTERN_WEIGHT_CAP = 3.0
+
+
+def update_pattern_weight(pattern: str, outcome: str):
+    if not pattern or pattern.lower() == 'none':
+        return
+    current = pattern_scores.get(pattern, 0.0)
+    if outcome == 'win':
+        current = min(current + PATTERN_WEIGHT_STEP, PATTERN_WEIGHT_CAP)
+    elif outcome == 'loss':
+        current = max(current - PATTERN_WEIGHT_STEP, -PATTERN_WEIGHT_CAP)
+    pattern_scores[pattern] = round(current * PATTERN_WEIGHT_DECAY, 2)
+    logger.info(f"Pattern weight updated: {pattern} -> {pattern_scores[pattern]} (outcome={outcome})")
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[logging.FileHandler('deepseek_trader.log'), logging.StreamHandler()]
+)
+logger = logging.getLogger(__name__)
+
+app = Flask(__name__)
+
+# Initialize DeepSeek/Ollama client
+try:
+    client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
+    logger.info(f"DeepSeek client initialized | Model: {DEEPSEEK_MODEL} | URL: {DEEPSEEK_BASE_URL}")
+except Exception as e:
+    logger.warning(f"DeepSeek not available: {e}")
+    client = None
+
+trading_state = {
+    'daily_trades': 0,
+    'last_trade_date': None,
+    'equity': 100000.0,
+    'consecutive_losses': 0,
+    'last_trade_outcome': None,
+    'last_trade_order': None
+}
+
+
+class RiskManager:
+    @staticmethod
+    def calculate_position_size(equity, entry_price, stop_loss, symbol=None, risk_percent=0.005, confirmed=False, confidence=0):
+        if confirmed and confidence >= 70:
+            risk_percent = min(risk_percent * 1.2, 0.0075)
+        elif confirmed and confidence >= 60:
+            risk_percent = min(risk_percent * 1.1, 0.006)
+
+        risk_amount = equity * risk_percent
+        price_risk = abs(entry_price - stop_loss)
+        if price_risk == 0:
+            return 0
+
+        contract_size = RiskManager.get_contract_size(symbol)
+        return round(risk_amount / (price_risk * contract_size), 2)
+
+    @staticmethod
+    def get_contract_size(symbol=None):
+        if not symbol:
+            return 100000
+        symbol = symbol.upper()
+        if 'XAU' in symbol or 'GOLD' in symbol:
+            return 100
+        # Standard Forex/CFD contract sizing assumption for major pairs
+        return 100000
+
+    @staticmethod
+    def get_pip_size(symbol=None):
+        if not symbol:
+            return 0.0001
+        symbol = symbol.upper()
+        if 'XAU' in symbol or 'GOLD' in symbol:
+            return GOLD_PIP_SIZE
+        if symbol.endswith('JPY') or symbol.endswith('JPYUSD') or symbol.endswith('USDJPY'):
+            return 0.01
+        return 0.0001
+
+    @staticmethod
+    def apply_martingale_multiplier(position_size: float) -> float:
+        if not MARTINGALE_ENABLED or trading_state.get('consecutive_losses', 0) == 0:
+            return position_size
+        level = min(trading_state['consecutive_losses'], MARTINGALE_MAX_LEVEL)
+        adjusted = round(position_size * (MARTINGALE_MULTIPLIER ** level), 2)
+        return min(adjusted, MARTINGALE_MAX_VOLUME)
+
+    @staticmethod
+    def calculate_stop_loss(current_price, atr, direction, is_gold=False):
+        if is_gold:
+            # Fixed 50-pip stop for XAUUSD: this enables larger lot sizing
+            # while keeping a consistent risk distance for every trade.
+            stop_distance = GOLD_FIXED_STOP_PIPS * GOLD_PIP_SIZE
+        else:
+            multiplier = 1.8
+            min_stop = 0.00050
+            max_stop_distance = current_price * RISK_PER_TRADE
+            stop_distance = max(atr * multiplier, min_stop)
+            stop_distance = min(stop_distance, max_stop_distance)
+
+        if direction == "BUY":
+            return current_price - stop_distance
+        else:
+            return current_price + stop_distance
+
+    @staticmethod
+    def calculate_take_profit(entry_price, stop_loss, direction, risk_reward=2.0, is_gold=False):
+        """
+        Calculate take profit based on direction.
+        For BUY: TP is above entry (reward)
+        For SELL: TP is below entry (reward)
+        """
+        if is_gold:
+            tp_distance = GOLD_FIXED_TP_PIPS * GOLD_PIP_SIZE
+        else:
+            risk = abs(entry_price - stop_loss)
+            tp_distance = risk * risk_reward
+
+        if direction == "BUY":
+            return entry_price + tp_distance
+        else:  # SELL
+            return entry_price - tp_distance
+
+    @staticmethod
+    def adjust_stop_loss_for_breakeven(entry_price, stop_loss, direction, current_price, is_gold=False):
+        if is_gold:
+            trigger_distance = BREAKEVEN_TRIGGER_PIPS * GOLD_PIP_SIZE
+        else:
+            trigger_distance = abs(entry_price - stop_loss) * 0.5
+
+        if direction == 'BUY' and current_price >= entry_price + trigger_distance:
+            return entry_price + (0.1 * GOLD_PIP_SIZE if is_gold else (abs(entry_price - stop_loss) * 0.1))
+        elif direction == 'SELL' and current_price <= entry_price - trigger_distance:
+            return entry_price - (0.1 * GOLD_PIP_SIZE if is_gold else (abs(entry_price - stop_loss) * 0.1))
+
+        return stop_loss
+
+
+class MarketAnalyzer:
+    @staticmethod
+    def calculate_indicators(prices, volumes=None):
+        df = pd.DataFrame(prices, columns=['open', 'high', 'low', 'close'])
+
+        df['SMA_10'] = df['close'].rolling(window=10).mean()
+        df['SMA_20'] = df['close'].rolling(window=20).mean()
+        df['SMA_50'] = df['close'].rolling(window=50).mean()
+
+        df['EMA_12'] = df['close'].ewm(span=12, adjust=False).mean()
+        df['EMA_26'] = df['close'].ewm(span=26, adjust=False).mean()
+        df['MACD'] = df['EMA_12'] - df['EMA_26']
+        df['MACD_signal'] = df['MACD'].ewm(span=9, adjust=False).mean()
+
+        delta = df['close'].diff()
+        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+        loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+        rs = gain / loss
+        df['RSI'] = 100 - (100 / (1 + rs))
+
+        df['BB_middle'] = df['close'].rolling(window=20).mean()
+        bb_std = df['close'].rolling(window=20).std()
+        df['BB_upper'] = df['BB_middle'] + (bb_std * 2)
+        df['BB_lower'] = df['BB_middle'] - (bb_std * 2)
+
+        df['EMA_50'] = df['close'].ewm(span=50, adjust=False).mean()
+        df['EMA_100'] = df['close'].ewm(span=100, adjust=False).mean()
+        df['trend_strength'] = np.where(df['EMA_100'] != 0,
+                                       (df['EMA_50'] - df['EMA_100']) / df['EMA_100'] * 100,
+                                       0)
+        df['MA_5'] = df['close'].rolling(window=5).mean()
+        df['momentum'] = df['close'].diff(5)
+        df['stoch_k'] = df['close'].rolling(window=14).apply(
+            lambda x: 100 * ((x.iloc[-1] - x.min()) / (x.max() - x.min())) if x.max() != x.min() else 0,
+            raw=False
+        )
+        df['stoch_d'] = df['stoch_k'].rolling(window=3).mean()
+
+        tp = (df['high'] + df['low'] + df['close']) / 3
+        tp_sma = tp.rolling(window=14).mean()
+        tp_mad = tp.rolling(window=14).apply(lambda x: np.mean(np.abs(x - np.mean(x))), raw=True)
+        df['CCI'] = np.where(tp_mad != 0, (tp - tp_sma) / (0.015 * tp_mad), 0)
+
+        if volumes:
+            df['volume'] = volumes
+            df['volume_SMA'] = df['volume'].rolling(window=20).mean()
+            df['volume_ratio'] = df['volume'] / df['volume_SMA']
+
+        bb_range = df['BB_upper'] - df['BB_lower']
+        df['bb_position'] = np.where(bb_range != 0,
+                                     (df['close'] - df['BB_lower']) / bb_range * 100,
+                                     50)
+
+        high_low = df['high'] - df['low']
+        high_close = np.abs(df['high'] - df['close'].shift())
+        low_close = np.abs(df['low'] - df['close'].shift())
+        ranges = pd.concat([high_low, high_close, low_close], axis=1)
+        true_range = np.max(ranges, axis=1)
+        df['ATR'] = true_range.rolling(14).mean()
+
+        return df.fillna(0)
+
+
+class DeepSeekTrader:
+    def __init__(self):
+        self.risk_manager = RiskManager()
+        self.market_analyzer = MarketAnalyzer()
+
+    def _bar_open(self, bar):
+        return bar[0]
+
+    def _bar_high(self, bar):
+        return bar[1]
+
+    def _bar_low(self, bar):
+        return bar[2]
+
+    def _bar_close(self, bar):
+        return bar[3]
+
+    def _bar_body(self, bar):
+        return abs(self._bar_close(bar) - self._bar_open(bar))
+
+    def _bar_midpoint(self, bar):
+        return (self._bar_high(bar) + self._bar_low(bar)) / 2
+
+    def _avg_body(self, bars, recent_bars=12):
+        sample = [self._bar_body(bar) for bar in bars[-(recent_bars + 3):-3]]
+        if not sample:
+            return 0
+        return float(np.mean(sample))
+
+    def _close_avg(self, closes, index, window=5):
+        if index + 1 < window:
+            return float(np.mean(closes[:index + 1])) if index >= 0 else 0
+        return float(np.mean(closes[index - window + 1:index + 1]))
+
+    def detect_candlestick_pattern(self, prices, df):
+        if len(prices) < 4:
+            return {'pattern': 'none', 'pattern_confirmed': False, 'pattern_reason': 'not enough bars'}
+
+        closes = [bar[3] for bar in prices]
+        last = prices[-1]
+        prev1 = prices[-2]
+        prev2 = prices[-3]
+        prev3 = prices[-4]
+        avg_body = self._avg_body(prices)
+        pattern = 'none'
+        confirmed = False
+        reason = ''
+
+        def rsi_value():
+            return float(df['RSI'].iloc[-1]) if 'RSI' in df.columns else 0.0
+
+        def cci_value():
+            return float(df['CCI'].iloc[-1]) if 'CCI' in df.columns else 0.0
+
+        # 3 Black Crows / 3 White Soldiers
+        if (self._bar_open(prev3) - self._bar_close(prev3) > avg_body and
+            self._bar_open(prev2) - self._bar_close(prev2) > avg_body and
+            self._bar_open(prev1) - self._bar_close(prev1) > avg_body and
+            self._bar_midpoint(prev2) < self._bar_midpoint(prev3) and
+            self._bar_midpoint(prev1) < self._bar_midpoint(prev2)):
+            pattern = '3 Black Crows'
+            if cci_value() > 50:
+                confirmed = True
+                reason = 'CCI confirmed bearish momentum'
+            else:
+                reason = 'pattern found, CCI not confirmed'
+
+        elif (self._bar_close(prev3) - self._bar_open(prev3) > avg_body and
+              self._bar_close(prev2) - self._bar_open(prev2) > avg_body and
+              self._bar_close(prev1) - self._bar_open(prev1) > avg_body and
+              self._bar_midpoint(prev2) > self._bar_midpoint(prev3) and
+              self._bar_midpoint(prev1) > self._bar_midpoint(prev2)):
+            pattern = '3 White Soldiers'
+            if cci_value() < -50:
+                confirmed = True
+                reason = 'CCI confirmed bullish momentum'
+            else:
+                reason = 'pattern found, CCI not confirmed'
+
+        # Bearish/Bullish Engulfing
+        if pattern == 'none':
+            close_series = closes
+            ma5 = df['MA_5'].tolist() if 'MA_5' in df.columns else None
+            trend_ok = False
+            if ma5 is not None and len(ma5) >= 3:
+                trend_ok = self._bar_midpoint(prev2) < ma5[-3] if self._bar_close(prev2) < self._bar_open(prev2) else self._bar_midpoint(prev2) > ma5[-3]
+
+            if (self._bar_open(prev2) > self._bar_close(prev2) and
+                self._bar_close(prev1) - self._bar_open(prev1) > avg_body and
+                self._bar_close(prev1) > self._bar_open(prev2) and
+                self._bar_open(prev1) < self._bar_close(prev2) and
+                trend_ok):
+                pattern = 'Bullish Engulfing'
+                if rsi_value() < 40:
+                    confirmed = True
+                    reason = 'RSI confirmed bullish reversal'
+                else:
+                    reason = 'pattern found, RSI not confirmed'
+
+            elif (self._bar_open(prev2) < self._bar_close(prev2) and
+                  self._bar_open(prev1) - self._bar_close(prev1) > avg_body and
+                  self._bar_close(prev1) < self._bar_open(prev2) and
+                  self._bar_open(prev1) > self._bar_close(prev2) and
+                  trend_ok):
+                pattern = 'Bearish Engulfing'
+                if rsi_value() > 60:
+                    confirmed = True
+                    reason = 'RSI confirmed bearish reversal'
+                else:
+                    reason = 'pattern found, RSI not confirmed'
+
+        # Morning/Evening Star and Doji patterns
+        if pattern == 'none':
+            body2 = self._bar_body(prev2)
+            is_doji = body2 < avg_body * 0.1
+            is_small_body = body2 < avg_body * 0.5
+
+            if (self._bar_close(prev3) > self._bar_open(prev3) and
+                is_doji and
+                self._bar_close(prev2) > self._bar_close(prev3) and
+                self._bar_open(prev2) > self._bar_open(prev3) and
+                self._bar_open(prev1) < self._bar_close(prev2) and
+                self._bar_close(prev1) < self._bar_close(prev2)):
+                pattern = 'Evening Doji Star'
+                if rsi_value() > 60:
+                    confirmed = True
+                    reason = 'RSI confirmed bearish continuation'
+                else:
+                    reason = 'pattern found, RSI not confirmed'
+
+            elif (self._bar_close(prev3) > self._bar_open(prev3) and
+                  is_small_body and
+                  self._bar_close(prev2) > self._bar_close(prev3) and
+                  self._bar_open(prev2) > self._bar_open(prev3) and
+                  self._bar_close(prev1) < self._bar_midpoint(prev3)):
+                pattern = 'Evening Star'
+                if rsi_value() > 60:
+                    confirmed = True
+                    reason = 'RSI confirmed bearish continuation'
+                else:
+                    reason = 'pattern found, RSI not confirmed'
+
+            elif (self._bar_open(prev3) > self._bar_close(prev3) and
+                  is_doji and
+                  self._bar_close(prev2) < self._bar_close(prev3) and
+                  self._bar_open(prev2) < self._bar_open(prev3) and
+                  self._bar_open(prev1) > self._bar_close(prev2) and
+                  self._bar_close(prev1) > self._bar_close(prev2)):
+                pattern = 'Morning Doji Star'
+                if rsi_value() < 40:
+                    confirmed = True
+                    reason = 'RSI confirmed bullish reversal'
+                else:
+                    reason = 'pattern found, RSI not confirmed'
+
+            elif (self._bar_open(prev3) > self._bar_close(prev3) and
+                  is_small_body and
+                  self._bar_close(prev2) < self._bar_close(prev3) and
+                  self._bar_open(prev2) < self._bar_open(prev3) and
+                  self._bar_close(prev1) > self._bar_midpoint(prev3)):
+                pattern = 'Morning Star'
+                if rsi_value() < 40:
+                    confirmed = True
+                    reason = 'RSI confirmed bullish reversal'
+                else:
+                    reason = 'pattern found, RSI not confirmed'
+
+        if pattern == 'none':
+            return {'pattern': 'none', 'pattern_confirmed': False, 'pattern_reason': 'no matching pattern'}
+
+        return {'pattern': pattern, 'pattern_confirmed': confirmed, 'pattern_reason': reason}
+
+    def prepare_market_analysis(self, symbol, timeframe, prices, volumes=None):
+        df = self.market_analyzer.calculate_indicators(prices, volumes)
+        latest = df.iloc[-1] if not df.empty else None
+        if latest is None:
+            return None
+
+        is_gold = 'XAU' in symbol.upper() or 'GOLD' in symbol.upper()
+        decimals = 2 if is_gold else 5
+
+        # Detect trend for context
+        prev_5 = df['close'].iloc[-6:-1].mean() if len(df) >= 6 else latest['close']
+        trend = "UP" if latest['close'] > prev_5 else "DOWN"
+
+        pattern_data = self.detect_candlestick_pattern(prices, df)
+        pattern_weight = round(pattern_scores.get(pattern_data['pattern'], 0), 2)
+
+        return {
+            'symbol': symbol,
+            'timeframe': timeframe,
+            'current_price': latest['close'],
+            'is_gold': is_gold,
+            'trend': trend,
+            'trend_strength': round(latest['trend_strength'], 2),
+            'bb_position': round(latest['bb_position'], 1),
+            'pattern': pattern_data['pattern'],
+            'pattern_confirmed': pattern_data['pattern_confirmed'],
+            'pattern_reason': pattern_data['pattern_reason'],
+            'pattern_weight': pattern_weight,
+            'indicators': {
+                'SMA_10': round(latest['SMA_10'], decimals),
+                'SMA_20': round(latest['SMA_20'], decimals),
+                'SMA_50': round(latest['SMA_50'], decimals),
+                'EMA_50': round(latest['EMA_50'], decimals),
+                'EMA_100': round(latest['EMA_100'], decimals),
+                'RSI': round(latest['RSI'], 2),
+                'CCI': round(latest['CCI'], 2),
+                'MACD': round(latest['MACD'], decimals),
+                'MACD_signal': round(latest['MACD_signal'], decimals),
+                'momentum': round(latest['momentum'], decimals),
+                'stoch_k': round(latest['stoch_k'], 2),
+                'stoch_d': round(latest['stoch_d'], 2),
+                'ATR': round(latest['ATR'], decimals),
+                'BB_upper': round(latest['BB_upper'], decimals),
+                'BB_lower': round(latest['BB_lower'], decimals),
+                'volume_ratio': round(latest.get('volume_ratio', 0), 2)
+            }
+        }
+
+    # ------------------------------------------------------------------ #
+    #  BUG FIX: This method was referenced but never implemented.         #
+    #  Now it calls DeepSeek/Ollama and parses a structured JSON reply.   #
+    # ------------------------------------------------------------------ #
+    def get_ai_decision(self, analysis: dict) -> dict | None:
+        """
+        Calls the DeepSeek model (via Ollama or API) and asks it to return
+        a structured trade decision as JSON.
+        Returns a decision dict or None on failure.
+        """
+        if client is None:
+            return None
+
+        ind = analysis['indicators']
+        prompt = f"""You are a professional forex/gold trading analyst.
+Analyze the following market data and return ONLY a valid JSON object with no additional text.
+
+Symbol: {analysis['symbol']}
+Timeframe: {analysis['timeframe']}
+Current Price: {analysis['current_price']}
+Short-term Trend: {analysis['trend']}
+Pattern: {analysis['pattern']}
+Pattern Confirmed: {analysis['pattern_confirmed']}
+Pattern Reason: {analysis['pattern_reason']}
+
+Indicators:
+- RSI(14): {ind['RSI']}
+- CCI(14): {analysis['indicators'].get('CCI', 0)}
+- MACD: {ind['MACD']} | Signal: {ind['MACD_signal']}
+- SMA10: {ind['SMA_10']} | SMA20: {ind['SMA_20']} | SMA50: {ind['SMA_50']}
+- EMA50: {ind['EMA_50']} | EMA100: {ind['EMA_100']}
+- Stochastic K: {ind['stoch_k']} | D: {ind['stoch_d']}
+- Momentum(5): {ind['momentum']}
+- Bollinger Upper: {ind['BB_upper']} | Lower: {ind['BB_lower']}
+- ATR(14): {ind['ATR']}
+- Volume Ratio: {ind['volume_ratio']}
+
+Use the attached candlestick-pattern rules to decide trade direction.
+Patterns include: 3 Black Crows, 3 White Soldiers, Bullish/Bearish Engulfing, Morning/Evening Star, Morning/Evening Doji.
+For XAUUSD, prefer narrower gold targets when confirmed: 30-45 pip stops and 35-50 pip take profits.
+Use RSI/CCI confirmation before increasing confidence or taking larger position size.
+
+Your JSON must include:
+- action: BUY, SELL or HOLD
+- confidence: integer 0-100
+- reasoning: brief explanation
+- risk_assessment: low, medium, or high
+- suggested_risk_reward: float
+- suggested_stop_loss_pips: integer
+- suggested_take_profit_pips: integer
+- suggested_exit: "early" or "hold" or "normal"
+
+Use market structure and indicator context to decide whether a smaller TP with earlier exit is better than the usual target.
+Return this exact JSON structure (no markdown, no extra text):
+{{
+  "action": "BUY" or "SELL" or "HOLD",
+  "confidence": <integer 0-100>,
+  "reasoning": "<brief reason>",
+  "risk_assessment": "low" or "medium" or "high",
+  "suggested_risk_reward": <float, e.g. 1.5>,
+  "suggested_stop_loss_pips": <int>,
+  "suggested_take_profit_pips": <int>,
+  "suggested_exit": "early" or "hold" or "normal"
+}}"""
+
+        try:
+            response = client.chat.completions.create(
+                model=DEEPSEEK_MODEL,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.1,   # Low temp for consistent structured output
+                max_tokens=2000,   # INCREASED: DeepSeek-R1 needs space for reasoning + answer
+            )
+            logger.info(f"Finish reason: {response.choices[0].finish_reason}")
+            
+            if not response.choices:
+                logger.error("No choices in response")
+                return None
+            
+            choice = response.choices[0]
+            message = choice.message
+            
+            # Try to get response from content first, then reasoning
+            raw = message.content if message.content else ""
+            
+            # If content is empty but reasoning exists, try to extract JSON from reasoning
+            if not raw.strip() and hasattr(message, 'reasoning') and message.reasoning:
+                logger.info("Content is empty, trying reasoning field...")
+                raw = message.reasoning
+            
+            if not raw:
+                logger.error("Both content and reasoning are empty")
+                return None
+            
+            raw = raw.strip()
+            logger.info(f"Response length: {len(raw)} chars, first 300: {raw[:300]}")
+
+            # Strip markdown fences if the model added them
+            if raw.startswith("```"):
+                raw = raw.split("```")[1]
+                if raw.startswith("json"):
+                    raw = raw[4:]
+            raw = raw.strip()
+
+            decision = json.loads(raw)
+
+            # Validate required fields
+            required = {"action", "confidence", "reasoning", "risk_assessment", "suggested_risk_reward", "suggested_stop_loss_pips", "suggested_take_profit_pips", "suggested_exit"}
+            if not required.issubset(decision.keys()):
+                logger.warning(f"AI response missing fields: {decision}")
+                return None
+
+            # Normalise action to uppercase
+            decision["action"] = decision["action"].upper()
+            if decision["action"] not in ("BUY", "SELL", "HOLD"):
+                decision["action"] = "HOLD"
+
+            logger.info(f"AI decision: {decision['action']} | Confidence: {decision['confidence']}% | {decision['reasoning']}")
+            return decision
+
+        except json.JSONDecodeError as e:
+            logger.error(f"Failed to parse AI JSON response: {e} | raw: {raw}")
+            return None
+        except Exception as e:
+            logger.error(f"AI call failed: {e}")
+            return None
+
+    # ------------------------------------------------------------------ #
+    #  BUG FIX: Original conditions were mutually exclusive (RSI<30 AND   #
+    #  price>SMA20 almost never both true). Now using independent checks. #
+    # ------------------------------------------------------------------ #
+    def default_trading_signal(self, analysis: dict) -> dict:
+        """
+        Rule-based fallback used when AI is unavailable.
+        Uses a scoring approach so individual signals can still fire.
+        """
+        rsi = analysis['indicators']['RSI']
+        macd = analysis['indicators']['MACD']
+        macd_signal = analysis['indicators']['MACD_signal']
+        price = analysis['current_price']
+        sma_10 = analysis['indicators']['SMA_10']
+        sma_20 = analysis['indicators']['SMA_20']
+        bb_upper = analysis['indicators']['BB_upper']
+        bb_lower = analysis['indicators']['BB_lower']
+
+        buy_score = 0
+        sell_score = 0
+
+        # RSI signals
+        if rsi < 30:
+            buy_score += 2   # Oversold
+        elif rsi < 45:
+            buy_score += 1
+        if rsi > 70:
+            sell_score += 2  # Overbought
+        elif rsi > 55:
+            sell_score += 1
+
+        # MACD crossover
+        if macd > macd_signal:
+            buy_score += 1
+        else:
+            sell_score += 1
+
+        # Price vs moving averages
+        if price > sma_10 > sma_20:
+            buy_score += 2   # Bullish alignment
+        elif price < sma_10 < sma_20:
+            sell_score += 2  # Bearish alignment
+
+        # Bollinger Band touches
+        if price <= bb_lower:
+            buy_score += 1
+        if price >= bb_upper:
+            sell_score += 1
+
+        # Short-term momentum
+        if analysis.get('trend') == "UP":
+            buy_score += 1
+        else:
+            sell_score += 1
+
+        volume_ratio = analysis['indicators'].get('volume_ratio', 1)
+        logger.info(f"Default signal scores — BUY: {buy_score} | SELL: {sell_score} | volume_ratio: {volume_ratio}")
+
+        if volume_ratio > 1.5 and price > sma_20 and buy_score > sell_score:
+            buy_score += 1
+        if volume_ratio > 1.5 and price < sma_20 and sell_score > buy_score:
+            sell_score += 1
+
+        pattern = analysis.get('pattern', 'none')
+        confirmed = analysis.get('pattern_confirmed', False)
+        pattern_reason = analysis.get('pattern_reason', '')
+        pattern_weight = analysis.get('pattern_weight', 0)
+        is_buy_pattern = 'buy' in pattern.lower() or 'white' in pattern.lower() or 'morning' in pattern.lower()
+
+        if pattern_weight:
+            if pattern_weight > 0:
+                bonus = min(2, int(round(pattern_weight)))
+                if is_buy_pattern:
+                    buy_score += bonus
+                else:
+                    sell_score += bonus
+            else:
+                penalty = min(2, int(round(abs(pattern_weight))))
+                if is_buy_pattern:
+                    sell_score += penalty
+                else:
+                    buy_score += penalty
+            logger.info(f"Pattern weighting applied: {pattern} weight={pattern_weight} buy_score={buy_score} sell_score={sell_score}")
+
+        if pattern != 'none':
+            if confirmed:
+                is_buy = 'buy' in pattern.lower() or 'white' in pattern.lower() or 'morning' in pattern.lower()
+                is_short_target = 'star' in pattern.lower() or 'doji' in pattern.lower()
+                tp_pips = 35 if is_short_target else 45
+                exit_mode = 'early' if is_short_target else 'normal'
+                confidence = 75 if is_buy else 75
+                risk_reward = 1.35 if is_short_target else 1.5
+                result = {"confidence": confidence,
+                          "reasoning": f"Confirmed pattern: {pattern} ({pattern_reason})",
+                          "risk_assessment": "medium",
+                          "suggested_risk_reward": risk_reward,
+                          "suggested_stop_loss_pips": 30,
+                          "suggested_take_profit_pips": tp_pips,
+                          "suggested_exit": exit_mode}
+                if is_buy:
+                    result["action"] = "BUY"
+                else:
+                    result["action"] = "SELL"
+                return result
+            else:
+                if 'buy' in pattern.lower() or 'white' in pattern.lower() or 'morning' in pattern.lower():
+                    buy_score += 2
+                else:
+                    sell_score += 2
+
+        if buy_score >= 4 and buy_score > sell_score:
+            confidence = min(40 + (buy_score * 5), 80)
+            return {"action": "BUY", "confidence": confidence,
+                    "reasoning": f"Rule-based BUY score {buy_score} {('('+pattern+')' if pattern!='none' else '')}",
+                    "risk_assessment": "medium", "suggested_risk_reward": 1.5,
+                    "suggested_stop_loss_pips": 30,
+                    "suggested_take_profit_pips": 45,
+                    "suggested_exit": "normal"}
+
+        elif sell_score >= 4 and sell_score > buy_score:
+            confidence = min(40 + (sell_score * 5), 80)
+            return {"action": "SELL", "confidence": confidence,
+                    "reasoning": f"Rule-based SELL score {sell_score} {('('+pattern+')' if pattern!='none' else '')}",
+                    "risk_assessment": "medium", "suggested_risk_reward": 1.5,
+                    "suggested_stop_loss_pips": 30,
+                    "suggested_take_profit_pips": 45,
+                    "suggested_exit": "normal"}
+
+        return {"action": "HOLD", "confidence": 30,
+                "reasoning": f"No clear signal from rules {('('+pattern+')' if pattern!='none' else '')}",
+                "risk_assessment": "high", "suggested_risk_reward": 1.5,
+                "suggested_stop_loss_pips": 30,
+                "suggested_take_profit_pips": 45,
+                "suggested_exit": "hold"}
+
+    def execute_trade_decision(self, decision: dict, market_data: dict, equity: float) -> dict:
+        forced = False
+
+        # Respect daily limit unless forcing trades
+        if trading_state['daily_trades'] >= MAX_DAILY_TRADES and not FORCE_TRADES:
+            return {"action": "HOLD", "reason": "Daily trade limit reached"}
+
+        # If AI/rule returned HOLD, optionally force an actionable side based on trend
+        if decision['action'] == "HOLD":
+            if FORCE_TRADES:
+                forced = True
+                # Choose direction from market trend as a last resort
+                chosen = market_data.get('trend', 'DOWN')
+                decision['action'] = 'BUY' if chosen == 'UP' else 'SELL'
+                decision['reasoning'] = f"FORCED by server (trend={chosen})"
+            else:
+                return {"action": "HOLD", "reason": decision.get('reasoning', 'No signal')}
+
+        # Boost fallback confidence when patterns are confirmed
+        if market_data.get('pattern_confirmed') and decision['action'] in ('BUY', 'SELL'):
+            if decision['confidence'] < 70:
+                decision['confidence'] = min(85, decision['confidence'] + 15)
+                suffix = "confirmed pattern boost"
+                decision['reasoning'] = f"{decision.get('reasoning','').strip()} | {suffix}".strip(' |')
+
+        # Bypass confidence threshold when forcing trades
+        if decision['confidence'] < MIN_CONFIDENCE and not FORCE_TRADES:
+            return {"action": "HOLD", "reason": f"Confidence {decision['confidence']}% below threshold {MIN_CONFIDENCE}%"}
+
+        current_price = market_data['current_price']
+        atr = market_data['indicators']['ATR']
+        symbol = market_data.get('symbol', '')
+        is_gold = 'XAU' in symbol.upper() or 'GOLD' in symbol.upper()
+
+        logger.info(f"Gold trade detection: symbol={symbol} is_gold={is_gold}")
+
+        suggested_sl_pips = decision.get('suggested_stop_loss_pips')
+        suggested_tp_pips = decision.get('suggested_take_profit_pips')
+        suggested_exit = decision.get('suggested_exit', 'normal')
+
+        pip_size = self.risk_manager.get_pip_size(symbol)
+
+        if suggested_sl_pips and isinstance(suggested_sl_pips, (int, float)):
+            stop_loss_distance = suggested_sl_pips * pip_size
+            stop_loss = current_price - stop_loss_distance if decision['action'] == 'BUY' else current_price + stop_loss_distance
+        else:
+            stop_loss = self.risk_manager.calculate_stop_loss(current_price, atr, decision['action'], is_gold)
+
+        if is_gold and market_data.get('pattern_confirmed', False):
+            stop_loss = self.risk_manager.adjust_stop_loss_for_breakeven(
+                current_price, stop_loss, decision['action'], current_price, is_gold
+            )
+
+        position_size = self.risk_manager.calculate_position_size(
+            equity,
+            current_price,
+            stop_loss,
+            market_data.get('symbol'),
+            RISK_PER_TRADE,
+            confirmed=market_data.get('pattern_confirmed', False),
+            confidence=decision.get('confidence', 0)
+        )
+        position_size = self.risk_manager.apply_martingale_multiplier(position_size)
+
+        if suggested_tp_pips and isinstance(suggested_tp_pips, (int, float)):
+            tp_distance = suggested_tp_pips * pip_size
+            take_profit = current_price + tp_distance if decision['action'] == 'BUY' else current_price - tp_distance
+        else:
+            pattern = market_data.get('pattern', 'none').lower()
+            confirmed = market_data.get('pattern_confirmed', False)
+            use_risk_reward = decision.get('suggested_risk_reward', GOLD_DEFAULT_RISK_REWARD)
+            if is_gold and confirmed:
+                if 'star' in pattern or 'doji' in pattern:
+                    use_risk_reward = 1.35
+                elif 'engulfing' in pattern or 'white soldiers' in pattern or 'black crows' in pattern:
+                    use_risk_reward = 1.5
+                else:
+                    use_risk_reward = 1.4
+
+            take_profit = self.risk_manager.calculate_take_profit(
+                current_price,
+                stop_loss,
+                decision['action'],
+                use_risk_reward,
+                is_gold
+            )
+
+        decimals = 2 if is_gold else 5
+        # Safety cap when forcing trades
+        if FORCE_TRADES and MAX_FORCE_VOLUME and position_size > MAX_FORCE_VOLUME:
+            logger.info(f"Capping forced position size {position_size} -> {MAX_FORCE_VOLUME}")
+            position_size = MAX_FORCE_VOLUME
+
+        trade_order = {
+            "action": decision['action'],
+            "symbol": market_data['symbol'],
+            "volume": position_size,
+            "price": round(current_price, decimals),
+            "stop_loss": round(stop_loss, decimals),
+            "take_profit": round(take_profit, decimals),
+            "confidence": decision['confidence'],
+            "reasoning": decision.get('reasoning', ''),
+            "forced": forced,
+            "suggested_exit": suggested_exit,
+            "suggested_stop_loss_pips": suggested_sl_pips,
+            "suggested_take_profit_pips": suggested_tp_pips,
+            "pattern": market_data.get('pattern'),
+            "pattern_confirmed": market_data.get('pattern_confirmed'),
+            "pattern_reason": market_data.get('pattern_reason'),
+            "pattern_weight": market_data.get('pattern_weight', 0),
+            "timestamp": datetime.now().isoformat()
+        }
+
+        trading_state['daily_trades'] += 1
+        trading_state['last_trade_order'] = trade_order
+        logger.info(f"TRADE ORDER: {decision['action']} {position_size} lots | "
+                    f"{market_data['symbol']} @ {current_price} | "
+                    f"SL: {stop_loss} | TP: {take_profit} | "
+                    f"Confidence: {decision['confidence']}% | forced={forced}")
+
+        return trade_order
+
+
+trader = DeepSeekTrader()
+
+
+@app.route('/api/health', methods=['GET'])
+def health_check():
+    # Quick connectivity test to the AI model
+    ai_status = "unavailable"
+    if client:
+        try:
+            test = client.chat.completions.create(
+                model=DEEPSEEK_MODEL,
+                messages=[{"role": "user", "content": "Reply OK"}],
+                max_tokens=5,
+            )
+            ai_status = "connected"
+        except Exception as e:
+            ai_status = f"error: {str(e)}"
+
+    return jsonify({
+        "status": "online",
+        "timestamp": datetime.now().isoformat(),
+        "ai_model": DEEPSEEK_MODEL,
+        "ai_status": ai_status,
+        "force_trades": FORCE_TRADES,
+        "max_force_volume": MAX_FORCE_VOLUME,
+        "daily_trades": trading_state['daily_trades'],
+        "max_daily_trades": MAX_DAILY_TRADES,
+        "min_confidence": MIN_CONFIDENCE
+    })
+
+
+@app.route('/api/analyze', methods=['POST'])
+def analyze_market():
+    try:
+        data = request.json
+        symbol = data.get('symbol', 'XAUUSD')
+        timeframe = data.get('timeframe', 'H1')
+        prices = data.get('prices', [])
+        volumes = data.get('volumes', None)
+        equity = data.get('equity', 100000)
+
+        trading_state['equity'] = equity
+
+        # DIAGNOSTIC: Check what prices we're receiving
+        if prices:
+            logger.info(f"Raw prices received: {len(prices)} bars")
+            logger.info(f"First bar (should be oldest): {prices[0]}")
+            logger.info(f"Last bar (should be newest): {prices[-1]}")
+            logger.info(f"Last bar close: {prices[-1][3]}")  # close is index 3
+
+        current_date = datetime.now().date()
+        if trading_state['last_trade_date'] != current_date:
+            trading_state['daily_trades'] = 0
+            trading_state['last_trade_date'] = current_date
+
+        if not prices or len(prices) < 50:
+            logger.warning(f"Insufficient price data: {len(prices)} bars")
+            return jsonify({"trade_order": {"action": "HOLD", "reason": f"Need 50+ bars, got {len(prices)}"}})
+
+        # MT5 EA now sends prices oldest-first (ArraySetAsSeries=false).
+        # Use the incoming series directly for indicator calculation.
+        prices_ordered = prices
+        volumes_ordered = volumes
+
+        analysis = trader.prepare_market_analysis(symbol, timeframe, prices_ordered, volumes_ordered)
+        if not analysis:
+            return jsonify({"trade_order": {"action": "HOLD", "reason": "Analysis failed"}})
+
+        logger.info(f"Analysis for {symbol} @ {analysis['current_price']} | "
+                    f"RSI: {analysis['indicators']['RSI']} | "
+                    f"MACD: {analysis['indicators']['MACD']} | "
+                    f"Trend: {analysis['trend']}")
+
+        # Try AI decision first, fall back to rules
+        decision = None
+        if client:
+            decision = trader.get_ai_decision(analysis)
+
+        if decision is None:
+            logger.info("Falling back to rule-based signal")
+            decision = trader.default_trading_signal(analysis)
+
+        trade_order = trader.execute_trade_decision(decision, analysis, equity)
+
+        logger.info(f"Final order for {symbol}: {trade_order.get('action')} | "
+                    f"Confidence: {decision.get('confidence')}%")
+
+        return jsonify({"trade_order": trade_order})
+
+    except Exception as e:
+        logger.error(f"Error in analyze_market: {e}", exc_info=True)
+        return jsonify({"trade_order": {"action": "HOLD", "reason": f"Server error: {str(e)}"}})
+
+
+@app.route('/api/trade_result', methods=['POST'])
+def trade_result():
+    try:
+        data = request.json
+        result = data.get('result')
+        outcome = data.get('outcome')
+        pattern = data.get('pattern')
+        pnl = float(data.get('pnl', 0)) if data.get('pnl') is not None else None
+
+        if outcome in ('loss', 'win'):
+            trading_state['last_trade_outcome'] = outcome
+            if outcome == 'loss':
+                trading_state['consecutive_losses'] = trading_state.get('consecutive_losses', 0) + 1
+            else:
+                trading_state['consecutive_losses'] = 0
+
+        if pattern and outcome in ('loss', 'win'):
+            update_pattern_weight(pattern, outcome)
+
+        logger.info(f"Trade result received: {data} | consecutive_losses={trading_state['consecutive_losses']} | pattern_weight={pattern_scores.get(pattern, 0) if pattern else 'N/A'}")
+        return jsonify({
+            "status": "received",
+            "consecutive_losses": trading_state['consecutive_losses'],
+            "pattern": pattern,
+            "pattern_weight": pattern_scores.get(pattern, 0)
+        })
+    except Exception as e:
+        logger.error(f"Trade result handling failed: {e}", exc_info=True)
+        return jsonify({"error": str(e)}), 500
+
+
+def parse_bool(value):
+    if value is None:
+        return None
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def force_trade_disabled_response():
+    return jsonify({
+        'force_trades': False,
+        'max_force_volume': MAX_FORCE_VOLUME,
+        'message': 'Force trading is disabled in live auto-trade mode'
+    }), 403
+
+
+@app.route('/api/admin/force', methods=['GET', 'POST'])
+def admin_force():
+    """GET: return current force status or set it with query params.
+    POST: set force on/off and optional max_volume.
+    POST body: {"enable": true, "max_volume": 0.1}
+    GET query: ?enable=true&max_volume=0.1
+    """
+    global FORCE_TRADES, MAX_FORCE_VOLUME
+    logger.info(f"Admin request method={request.method} args={request.args} body={request.get_data(as_text=True)}")
+
+    if request.method == 'GET':
+        enable = request.args.get('enable')
+        max_volume = request.args.get('max_volume')
+        if enable is not None or max_volume is not None:
+            return force_trade_disabled_response()
+
+        return jsonify({
+            'force_trades': FORCE_TRADES,
+            'max_force_volume': MAX_FORCE_VOLUME,
+            'daily_trades': trading_state.get('daily_trades', 0)
+        })
+
+    data = request.get_json(silent=True) or {}
+    if 'enable' not in data:
+        return jsonify({'error': 'missing enable field (true/false)'}), 400
+
+    if parse_bool(data.get('enable')):
+        return force_trade_disabled_response()
+
+    try:
+        if 'max_volume' in data:
+            MAX_FORCE_VOLUME = float(data.get('max_volume'))
+        logger.info(f"Admin: force trade remains disabled, max_force_volume={MAX_FORCE_VOLUME}")
+        return jsonify({'force_trades': False, 'max_force_volume': MAX_FORCE_VOLUME})
+    except Exception as e:
+        logger.error(f"Admin set failed: {e}")
+        return jsonify({'error': str(e)}), 400
+
+
+@app.route('/api/admin/force/enable', methods=['GET'])
+def admin_force_enable():
+    """Enable forced trades explicitly."""
+    return force_trade_disabled_response()
+
+
+@app.route('/api/admin/force/disable', methods=['GET'])
+def admin_force_disable():
+    """Disable forced trades explicitly."""
+    global FORCE_TRADES
+    FORCE_TRADES = False
+    logger.info(f"Admin: set FORCE_TRADES={FORCE_TRADES} via explicit disable route")
+    return jsonify({'force_trades': FORCE_TRADES, 'max_force_volume': MAX_FORCE_VOLUME})
+
+
+@app.route('/api/admin/force/<string:state>', methods=['GET'])
+def admin_force_state(state):
+    """Explicit enable/disable route for easier PowerShell use."""
+    state_lower = str(state).strip().lower()
+    if state_lower in ('enable', 'on', 'true', '1'):
+        return force_trade_disabled_response()
+    elif state_lower in ('disable', 'off', 'false', '0'):
+        return jsonify({'force_trades': False, 'max_force_volume': MAX_FORCE_VOLUME})
+    else:
+        return jsonify({'error': f'Invalid state: {state}'}), 400
+
+    # Should never allow enabling force trades in live auto-trade mode.
+
+
+if __name__ == '__main__':
+    logger.info(f"Starting Trading Server on port {SERVER_PORT}")
+    logger.info(f"AI Model: {DEEPSEEK_MODEL} via {DEEPSEEK_BASE_URL}")
+    logger.info(f"Min confidence threshold: {MIN_CONFIDENCE}%")
+    app.run(host='0.0.0.0', port=SERVER_PORT, debug=False, threaded=True)
