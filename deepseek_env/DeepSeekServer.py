@@ -50,6 +50,7 @@ OPPOSITE_SIGNAL_COOLDOWN_SEC = 300
 FLIP_MIN_CONFIDENCE_DELTA = 6
 FAST_TRACK_CONFIDENCE = 80
 FAST_TRACK_FLIP_CONFIDENCE = 85
+HIGH_CONFIDENCE_CHOCH_OVERRIDE = int(os.getenv('HIGH_CONFIDENCE_CHOCH_OVERRIDE', '80'))
 
 # Trade quality controls to reduce stop-loss clusters.
 RANGE_MID_LOW = float(os.getenv('RANGE_MID_LOW', '0.35'))
@@ -939,6 +940,23 @@ Return this exact JSON structure (no markdown, no extra text):
             'range_sell': False
         }
 
+        # Collect lower-timeframe CHoCH confirmation for high-confidence overrides.
+        lower_tf_choch = {'m1': 'none', 'm5': 'none', 'm15': 'none'}
+
+        def assign_choch(slot: str, analysis: dict | None):
+            if slot in lower_tf_choch and analysis:
+                lower_tf_choch[slot] = str(analysis.get('change_of_character', 'none') or 'none').lower()
+
+        assign_choch('m1', mtf_analyses.get('m1'))
+        assign_choch('m5', mtf_analyses.get('m5'))
+        assign_choch('m15', mtf_analyses.get('m15'))
+
+        # Fallback: use trigger as M15 when explicit m15 payload is not present.
+        if lower_tf_choch['m15'] == 'none' and trigger:
+            trigger_tf_name = str(trigger.get('timeframe', '')).upper()
+            if 'M15' in trigger_tf_name:
+                assign_choch('m15', trigger)
+
         return {
             'dad': {
                 'timeframe': dad.get('timeframe') if dad else None,
@@ -968,7 +986,8 @@ Return this exact JSON structure (no markdown, no extra text):
             'range_setup': {
                 'buy': trigger_ctx['range_buy'],
                 'sell': trigger_ctx['range_sell']
-            }
+            },
+            'lower_tf_choch': lower_tf_choch
         }
 
     def apply_mtf_filters(self, decision: dict, mtf_context: dict | None) -> dict:
@@ -982,7 +1001,16 @@ Return this exact JSON structure (no markdown, no extra text):
         higher_bias = mtf_context.get('higher_bias', 'NEUTRAL')
         breakout = mtf_context.get('breakout', {})
         range_setup = mtf_context.get('range_setup', {})
+        lower_tf_choch = mtf_context.get('lower_tf_choch', {})
         is_scalp = decision.get('execution_profile') == 'SCALP'
+        confidence = int(decision.get('confidence', 0) or 0)
+
+        def has_ltf_choch(direction: str) -> bool:
+            needed = 'bullish' if direction == 'BUY' else 'bearish'
+            for tf in ('m1', 'm5', 'm15'):
+                if str(lower_tf_choch.get(tf, 'none')).lower() == needed:
+                    return True
+            return False
 
         if action == 'BUY' and range_setup.get('buy'):
             decision['confidence'] = min(95, int(decision.get('confidence', 0)) + 5)
@@ -1002,6 +1030,11 @@ Return this exact JSON structure (no markdown, no extra text):
             return decision
 
         if action == 'BUY' and higher_bias == 'SELL' and not breakout.get('up'):
+            if confidence >= HIGH_CONFIDENCE_CHOCH_OVERRIDE and has_ltf_choch('BUY'):
+                decision['reasoning'] = (
+                    f"{decision.get('reasoning', '')} | MTF override: high-confidence BUY with LTF CHoCH confirmation"
+                ).strip(' |')
+                return decision
             return {
                 'action': 'HOLD',
                 'confidence': 35,
@@ -1012,6 +1045,11 @@ Return this exact JSON structure (no markdown, no extra text):
                 'suggested_take_profit_pips': decision.get('suggested_take_profit_pips', 450)
             }
         if action == 'SELL' and higher_bias == 'BUY' and not breakout.get('down'):
+            if confidence >= HIGH_CONFIDENCE_CHOCH_OVERRIDE and has_ltf_choch('SELL'):
+                decision['reasoning'] = (
+                    f"{decision.get('reasoning', '')} | MTF override: high-confidence SELL with LTF CHoCH confirmation"
+                ).strip(' |')
+                return decision
             return {
                 'action': 'HOLD',
                 'confidence': 35,
@@ -1766,6 +1804,9 @@ def analyze_market():
 
         mtf_input = data.get('mtf', {}) or {}
         mtf_analyses = {}
+        processed_keys = set()
+
+        # Keep current hierarchy keys.
         for key in ('dad', 'mother', 'baby', 'trigger'):
             tf_payload = mtf_input.get(key, {}) or {}
             tf_prices = tf_payload.get('prices', []) or []
@@ -1775,10 +1816,29 @@ def analyze_market():
                 tf_analysis = trader.prepare_market_analysis(symbol, tf_name, tf_prices, tf_volumes)
                 if tf_analysis:
                     mtf_analyses[key] = tf_analysis
+            processed_keys.add(key)
+
+        # Also accept optional lower timeframe payloads like m1/m5/m15.
+        for key, tf_payload in mtf_input.items():
+            key_norm = str(key).strip().lower()
+            if key_norm in processed_keys:
+                continue
+            tf_payload = tf_payload or {}
+            tf_prices = tf_payload.get('prices', []) or []
+            tf_volumes = tf_payload.get('volumes', None)
+            tf_name = tf_payload.get('timeframe', key_norm.upper())
+            if len(tf_prices) >= 50:
+                tf_analysis = trader.prepare_market_analysis(symbol, tf_name, tf_prices, tf_volumes)
+                if tf_analysis:
+                    mtf_analyses[key_norm] = tf_analysis
 
         mtf_context = trader.build_mtf_context(mtf_analyses)
         if mtf_context:
             logger.info(f"MTF context: higher_bias={mtf_context.get('higher_bias')} breakout={mtf_context.get('breakout')} range={mtf_context.get('range_setup')}")
+            ltf_choch = mtf_context.get('lower_tf_choch', {})
+            logger.info(
+                f"LTF CHoCH: M1={ltf_choch.get('m1', 'none')} M5={ltf_choch.get('m5', 'none')} M15={ltf_choch.get('m15', 'none')}"
+            )
             analysis['mtf_context'] = mtf_context
 
         decision = None
@@ -1791,6 +1851,14 @@ def analyze_market():
 
         raw_action = decision.get('action')
         raw_conf = decision.get('confidence')
+
+        ltf_choch = (mtf_context or {}).get('lower_tf_choch', {})
+        ltf_buy_confirmed = any(str(ltf_choch.get(tf, 'none')).lower() == 'bullish' for tf in ('m1', 'm5', 'm15'))
+        ltf_sell_confirmed = any(str(ltf_choch.get(tf, 'none')).lower() == 'bearish' for tf in ('m1', 'm5', 'm15'))
+        logger.info(
+            f"Override eligibility: action={raw_action} conf={raw_conf}% threshold={HIGH_CONFIDENCE_CHOCH_OVERRIDE} "
+            f"ltf_buy={ltf_buy_confirmed} ltf_sell={ltf_sell_confirmed}"
+        )
 
         decision = trader.apply_mtf_filters(decision, mtf_context)
         if decision.get('action') != raw_action:

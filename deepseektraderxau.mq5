@@ -298,30 +298,45 @@ string PrepareMarketData()
     volumes += "]";
 
     string dadTf = "", motherTf = "", babyTf = "", triggerTf = "";
+    string m1Tf = "", m5Tf = "", m15Tf = "";
     string dadPrices = "[]", motherPrices = "[]", babyPrices = "[]", triggerPrices = "[]";
+    string m1Prices = "[]", m5Prices = "[]", m15Prices = "[]";
     string dadVolumes = "[]", motherVolumes = "[]", babyVolumes = "[]", triggerVolumes = "[]";
+    string m1Volumes = "[]", m5Volumes = "[]", m15Volumes = "[]";
 
     bool dadOk = BuildTimeframePayload(DadTimeframe, MaxBars, dadTf, dadPrices, dadVolumes);
     bool motherOk = BuildTimeframePayload(MotherTimeframe, MaxBars, motherTf, motherPrices, motherVolumes);
     bool babyOk = BuildTimeframePayload(BabyTimeframe, MaxBars, babyTf, babyPrices, babyVolumes);
     bool triggerOk = BuildTimeframePayload(TriggerTimeframe, MaxBars, triggerTf, triggerPrices, triggerVolumes);
+    bool m1Ok = BuildTimeframePayload(PERIOD_M1, MaxBars, m1Tf, m1Prices, m1Volumes);
+    bool m5Ok = BuildTimeframePayload(PERIOD_M5, MaxBars, m5Tf, m5Prices, m5Volumes);
+    bool m15Ok = BuildTimeframePayload(PERIOD_M15, MaxBars, m15Tf, m15Prices, m15Volumes);
 
     if(!dadOk) dadTf = EnumToString(DadTimeframe);
     if(!motherOk) motherTf = EnumToString(MotherTimeframe);
     if(!babyOk) babyTf = EnumToString(BabyTimeframe);
     if(!triggerOk) triggerTf = EnumToString(TriggerTimeframe);
+    if(!m1Ok) m1Tf = EnumToString(PERIOD_M1);
+    if(!m5Ok) m5Tf = EnumToString(PERIOD_M5);
+    if(!m15Ok) m15Tf = EnumToString(PERIOD_M15);
 
     string mtf = StringFormat(
         "\"mtf\":{"
         "\"dad\":{\"timeframe\":\"%s\",\"prices\":%s,\"volumes\":%s},"
         "\"mother\":{\"timeframe\":\"%s\",\"prices\":%s,\"volumes\":%s},"
         "\"baby\":{\"timeframe\":\"%s\",\"prices\":%s,\"volumes\":%s},"
-        "\"trigger\":{\"timeframe\":\"%s\",\"prices\":%s,\"volumes\":%s}"
+        "\"trigger\":{\"timeframe\":\"%s\",\"prices\":%s,\"volumes\":%s},"
+        "\"m1\":{\"timeframe\":\"%s\",\"prices\":%s,\"volumes\":%s},"
+        "\"m5\":{\"timeframe\":\"%s\",\"prices\":%s,\"volumes\":%s},"
+        "\"m15\":{\"timeframe\":\"%s\",\"prices\":%s,\"volumes\":%s}"
         "}",
         dadTf, dadPrices, dadVolumes,
         motherTf, motherPrices, motherVolumes,
         babyTf, babyPrices, babyVolumes,
-        triggerTf, triggerPrices, triggerVolumes
+        triggerTf, triggerPrices, triggerVolumes,
+        m1Tf, m1Prices, m1Volumes,
+        m5Tf, m5Prices, m5Volumes,
+        m15Tf, m15Prices, m15Volumes
     );
 
     currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
