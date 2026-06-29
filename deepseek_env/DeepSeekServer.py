@@ -34,13 +34,6 @@ BREAKEVEN_TRIGGER_PIPS = 20
 RANGE_MAX_STOP_PIPS = 100
 RANGE_MAX_TP_PIPS = 150
 
-# Signal stability controls (without bar-close locking)
-SIGNAL_CONFIRMATION_REQUIRED = 2
-OPPOSITE_SIGNAL_COOLDOWN_SEC = 300
-FLIP_MIN_CONFIDENCE_DELTA = 6
-FAST_TRACK_CONFIDENCE = 80
-FAST_TRACK_FLIP_CONFIDENCE = 85
-
 # Model name — change to your Ollama model e.g. "deepseek-r1:7b" or "deepseek-coder"
 DEEPSEEK_MODEL = os.getenv('DEEPSEEK_MODEL', 'deepseek-r1:7b')
 # Force trading is disabled for live auto trading.
@@ -108,12 +101,6 @@ trading_state = {
     'consecutive_losses': 0,
     'last_trade_outcome': None,
     'last_trade_order': None,
-    'pending_action': None,
-    'pending_count': 0,
-    'last_signal_time': None,
-    'last_trade_time': None,
-    'last_executed_action': None,
-    'last_executed_confidence': 0
 }
 
 
@@ -335,7 +322,7 @@ class MarketAnalyzer:
         return 'none'
 
     @staticmethod
-    def classify_trade_style(df, is_btc=False):
+    def classify_trade_style(df, is_xau=False):
         if df.empty:
             return 'unknown'
 
@@ -344,7 +331,7 @@ class MarketAnalyzer:
         recent_range = float((df['high'].iloc[-10:] - df['low'].iloc[-10:]).mean()) if len(df) >= 10 else price * 0.001
         percent_atr = atr / price if price else 0
 
-        if is_btc:
+        if is_xau:
             if atr < 1.0 or percent_atr < 0.0003:
                 return 'scalping'
             if percent_atr < 0.0012:
@@ -946,87 +933,6 @@ Return this exact JSON structure (no markdown, no extra text):
 
         return decision
 
-    def apply_signal_stability_filters(self, decision: dict, market_data: dict | None = None, mtf_context: dict | None = None) -> dict:
-        action = decision.get('action')
-        if action not in ('BUY', 'SELL'):
-            return decision
-        is_scalp = decision.get('execution_profile') == 'SCALP'
-        confidence = int(decision.get('confidence', 0) or 0)
-
-        trend = (market_data or {}).get('trend', 'NEUTRAL')
-        resolved_mtf = mtf_context or (market_data or {}).get('mtf_context') or {}
-        higher_bias = resolved_mtf.get('higher_bias', 'NEUTRAL')
-
-        trend_aligned = (action == 'BUY' and trend == 'UP') or (action == 'SELL' and trend == 'DOWN')
-        bias_aligned = (action == 'BUY' and higher_bias == 'BUY') or (action == 'SELL' and higher_bias == 'SELL')
-        fast_track = confidence >= FAST_TRACK_CONFIDENCE and trend_aligned and (bias_aligned or higher_bias == 'NEUTRAL')
-
-        now = datetime.now()
-        pending_action = trading_state.get('pending_action')
-        pending_count = int(trading_state.get('pending_count', 0) or 0)
-
-        if pending_action == action:
-            pending_count += 1
-        else:
-            pending_action = action
-            pending_count = 1
-
-        trading_state['pending_action'] = pending_action
-        trading_state['pending_count'] = pending_count
-        trading_state['last_signal_time'] = now.isoformat()
-
-        required_confirmations = 1 if is_scalp or fast_track else SIGNAL_CONFIRMATION_REQUIRED
-        if pending_count < required_confirmations:
-            return {
-                'action': 'HOLD',
-                'confidence': 30,
-                'reasoning': f'Waiting confirmation {pending_count}/{required_confirmations} for {action}',
-                'risk_assessment': 'high',
-                'suggested_risk_reward': decision.get('suggested_risk_reward', 1.5),
-                'suggested_stop_loss_pips': decision.get('suggested_stop_loss_pips', 300),
-                'suggested_take_profit_pips': decision.get('suggested_take_profit_pips', 450)
-            }
-
-        last_action = trading_state.get('last_executed_action')
-        last_conf = int(trading_state.get('last_executed_confidence', 0) or 0)
-        last_trade_time = trading_state.get('last_trade_time')
-
-        if last_action and last_action != action:
-            if last_trade_time:
-                try:
-                    elapsed = (now - datetime.fromisoformat(last_trade_time)).total_seconds()
-                except Exception:
-                    elapsed = OPPOSITE_SIGNAL_COOLDOWN_SEC + 1
-                if elapsed < OPPOSITE_SIGNAL_COOLDOWN_SEC:
-                    if confidence >= FAST_TRACK_FLIP_CONFIDENCE and trend_aligned and bias_aligned:
-                        decision['reasoning'] = f"{decision.get('reasoning', '')} | cooldown override: strong aligned flip".strip(' |')
-                    else:
-                        return {
-                            'action': 'HOLD',
-                            'confidence': 30,
-                            'reasoning': f'Opposite signal cooldown active ({int(elapsed)}s/{OPPOSITE_SIGNAL_COOLDOWN_SEC}s)',
-                            'risk_assessment': 'high',
-                            'suggested_risk_reward': decision.get('suggested_risk_reward', 1.5),
-                            'suggested_stop_loss_pips': decision.get('suggested_stop_loss_pips', 300),
-                            'suggested_take_profit_pips': decision.get('suggested_take_profit_pips', 450)
-                        }
-
-            required_conf = last_conf + FLIP_MIN_CONFIDENCE_DELTA
-            if confidence < required_conf:
-                if not (confidence >= FAST_TRACK_FLIP_CONFIDENCE and trend_aligned and bias_aligned):
-                    return {
-                        'action': 'HOLD',
-                        'confidence': confidence,
-                        'reasoning': f'Flip blocked: confidence {decision.get("confidence", 0)} < required {required_conf}',
-                        'risk_assessment': 'high',
-                        'suggested_risk_reward': decision.get('suggested_risk_reward', 1.5),
-                        'suggested_stop_loss_pips': decision.get('suggested_stop_loss_pips', 300),
-                        'suggested_take_profit_pips': decision.get('suggested_take_profit_pips', 450)
-                    }
-                decision['reasoning'] = f"{decision.get('reasoning', '')} | flip confidence override".strip(' |')
-
-        return decision
-
     def calculate_entry_plan(self, decision: dict, market_data: dict, stop_loss: float, take_profit: float) -> dict:
         current_price = market_data.get('current_price')
         atr = float(market_data.get('indicators', {}).get('ATR', 0) or 0)
@@ -1495,11 +1401,6 @@ Return this exact JSON structure (no markdown, no extra text):
 
         trading_state['daily_trades'] += 1
         trading_state['last_trade_order'] = trade_order
-        trading_state['last_trade_time'] = datetime.now().isoformat()
-        trading_state['last_executed_action'] = decision['action']
-        trading_state['last_executed_confidence'] = int(decision.get('confidence', 0) or 0)
-        trading_state['pending_action'] = None
-        trading_state['pending_count'] = 0
         logger.info(f"TRADE ORDER: {decision['action']} {position_size} lots | "
                     f"{market_data['symbol']} @ {current_price} | "
                     f"SL: {stop_loss} | TP: {take_profit} | "
@@ -1615,15 +1516,6 @@ def analyze_market():
             logger.info(
                 f"Decision updated by MTF filter: {raw_action}->{decision.get('action')} "
                 f"| conf {raw_conf}->{decision.get('confidence')} | reason={decision.get('reasoning')}"
-            )
-
-        pre_stability_action = decision.get('action')
-        pre_stability_conf = decision.get('confidence')
-        decision = trader.apply_signal_stability_filters(decision, analysis, mtf_context)
-        if decision.get('action') != pre_stability_action:
-            logger.info(
-                f"Decision updated by stability filter: {pre_stability_action}->{decision.get('action')} "
-                f"| conf {pre_stability_conf}->{decision.get('confidence')} | reason={decision.get('reasoning')}"
             )
 
         trade_order = trader.execute_trade_decision(decision, analysis, equity)
