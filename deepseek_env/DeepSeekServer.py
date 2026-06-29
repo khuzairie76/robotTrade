@@ -33,16 +33,6 @@ XAU_DEFAULT_RISK_REWARD = 1.5
 BREAKEVEN_TRIGGER_PIPS = 20
 RANGE_MAX_STOP_PIPS = 100
 RANGE_MAX_TP_PIPS = 150
-SCALP_MIN_SL_PIPS = 10
-SCALP_MAX_SL_PIPS = 35
-SCALP_MIN_TP_PIPS = 12
-SCALP_MAX_TP_PIPS = 45
-SCALP_MIN_PULLBACK_PIPS = 3
-SCALP_MAX_PULLBACK_PIPS = 12
-XAU_MAX_LIMIT_ENTRY_GAP_PIPS = 35
-XAU_RANGE_MAX_TP_PIPS = 80
-XAU_DAYTRADE_MAX_TP_PIPS = 90
-XAU_SWING_MAX_TP_PIPS = 120
 
 # Signal stability controls (without bar-close locking)
 SIGNAL_CONFIRMATION_REQUIRED = 2
@@ -345,7 +335,7 @@ class MarketAnalyzer:
         return 'none'
 
     @staticmethod
-    def classify_trade_style(df, is_xau=False):
+    def classify_trade_style(df, is_btc=False):
         if df.empty:
             return 'unknown'
 
@@ -354,7 +344,7 @@ class MarketAnalyzer:
         recent_range = float((df['high'].iloc[-10:] - df['low'].iloc[-10:]).mean()) if len(df) >= 10 else price * 0.001
         percent_atr = atr / price if price else 0
 
-        if is_xau:
+        if is_btc:
             if atr < 1.0 or percent_atr < 0.0003:
                 return 'scalping'
             if percent_atr < 0.0012:
@@ -1046,9 +1036,6 @@ Return this exact JSON structure (no markdown, no extra text):
         current_resistance = market_data.get('current_resistance')
         action = decision.get('action')
         is_xau = bool(market_data.get('is_xau', False))
-        is_scalp_profile = decision.get('execution_profile') == 'SCALP'
-        symbol = market_data.get('symbol', '')
-        pip_size = self.risk_manager.get_pip_size(symbol)
 
         if action not in ('BUY', 'SELL') or current_price is None:
             return {
@@ -1056,33 +1043,6 @@ Return this exact JSON structure (no markdown, no extra text):
                 'entry_mode': 'MARKET',
                 'entry_status': 'HOLD',
                 'entry_reason': 'No actionable entry plan'
-            }
-
-        if is_scalp_profile:
-            # SCALP can use pullback LIMIT entries, but keep them very close to market.
-            base_pullback = atr * (0.06 if is_xau else 0.10)
-            min_pullback = SCALP_MIN_PULLBACK_PIPS * pip_size
-            max_pullback = SCALP_MAX_PULLBACK_PIPS * pip_size
-            pullback = max(min_pullback, min(max_pullback, base_pullback))
-
-            support = market_data.get('current_support')
-            resistance = market_data.get('current_resistance')
-            decimals = 2 if is_xau else 5
-
-            if action == 'BUY':
-                entry_price = current_price - pullback
-                if support is not None:
-                    entry_price = max(entry_price, support + (pullback * 0.35))
-            else:
-                entry_price = current_price + pullback
-                if resistance is not None:
-                    entry_price = min(entry_price, resistance - (pullback * 0.35))
-
-            return {
-                'entry_price': round(entry_price, decimals),
-                'entry_mode': 'LIMIT',
-                'entry_status': 'PLACE_LIMIT',
-                'entry_reason': f'SCALP bounded pullback limit ({round(pullback / pip_size, 1)} pips)'
             }
 
         entry_buffer = max(atr * 0.12, 2 if is_xau else current_price * 0.00008)
@@ -1345,7 +1305,6 @@ Return this exact JSON structure (no markdown, no extra text):
 
     def execute_trade_decision(self, decision: dict, market_data: dict, equity: float) -> dict:
         forced = False
-        is_scalp_profile = decision.get('execution_profile') == 'SCALP'
 
         # Respect daily limit unless forcing trades
         if trading_state['daily_trades'] >= MAX_DAILY_TRADES and not FORCE_TRADES:
@@ -1377,8 +1336,6 @@ Return this exact JSON structure (no markdown, no extra text):
         atr = market_data['indicators']['ATR']
         symbol = market_data.get('symbol', '')
         is_xau = 'XAU' in symbol.upper() or 'GOLD' in symbol.upper()
-        trade_style = market_data.get('trade_style', 'unknown')
-        structure = market_data.get('structure', 'neutral')
 
         logger.info(f"XAU trade detection: symbol={symbol} is_xau={is_xau}")
 
@@ -1386,52 +1343,16 @@ Return this exact JSON structure (no markdown, no extra text):
         suggested_tp_pips = decision.get('suggested_take_profit_pips')
         pip_size = self.risk_manager.get_pip_size(symbol)
 
-        if is_scalp_profile and is_xau:
-            try:
-                suggested_sl_pips = float(suggested_sl_pips)
-            except Exception:
-                suggested_sl_pips = XAU_FIXED_STOP_PIPS
-            try:
-                suggested_tp_pips = float(suggested_tp_pips)
-            except Exception:
-                suggested_tp_pips = XAU_FIXED_TP_PIPS
-
-            suggested_sl_pips = max(SCALP_MIN_SL_PIPS, min(SCALP_MAX_SL_PIPS, suggested_sl_pips))
-            suggested_tp_pips = max(SCALP_MIN_TP_PIPS, min(SCALP_MAX_TP_PIPS, suggested_tp_pips))
-
-            decision['suggested_stop_loss_pips'] = suggested_sl_pips
-            decision['suggested_take_profit_pips'] = suggested_tp_pips
-            logger.info(
-                f"SCALP profile clamps applied: SL pips={suggested_sl_pips} TP pips={suggested_tp_pips}"
-            )
-
         # Clamp unreasonable XAU pip suggestions so bad AI output doesn't create extreme stops.
         if is_xau:
             if isinstance(suggested_sl_pips, (int, float)):
                 if suggested_sl_pips < 10 or suggested_sl_pips > 100:
                     logger.warning(f"Clamping XAU suggested stop loss pips from {suggested_sl_pips} to 30")
                     suggested_sl_pips = 30
-
-            tp_cap = 150
-            if is_scalp_profile or trade_style == 'scalping':
-                tp_cap = min(tp_cap, SCALP_MAX_TP_PIPS)
-            elif structure == 'range':
-                tp_cap = min(tp_cap, XAU_RANGE_MAX_TP_PIPS)
-            elif trade_style == 'daytrade':
-                tp_cap = min(tp_cap, XAU_DAYTRADE_MAX_TP_PIPS)
-            elif trade_style == 'swing':
-                tp_cap = min(tp_cap, XAU_SWING_MAX_TP_PIPS)
-
             if isinstance(suggested_tp_pips, (int, float)):
-                if suggested_tp_pips < 20:
-                    logger.warning(f"Clamping XAU suggested take profit pips from {suggested_tp_pips} to 20")
-                    suggested_tp_pips = 20
-                elif suggested_tp_pips > tp_cap:
-                    logger.warning(
-                        f"Clamping XAU suggested take profit pips from {suggested_tp_pips} to {tp_cap} "
-                        f"(style={trade_style}, structure={structure})"
-                    )
-                    suggested_tp_pips = tp_cap
+                if suggested_tp_pips < 20 or suggested_tp_pips > 150:
+                    logger.warning(f"Clamping XAU suggested take profit pips from {suggested_tp_pips} to 45")
+                    suggested_tp_pips = 45
 
         if suggested_sl_pips and isinstance(suggested_sl_pips, (int, float)):
             stop_loss_distance = suggested_sl_pips * pip_size
@@ -1504,7 +1425,7 @@ Return this exact JSON structure (no markdown, no extra text):
             )
 
         # Range-aware exits: anchor SL/TP to support/resistance when structure is ranging.
-        if market_data.get('structure') == 'range' and not is_scalp_profile:
+        if market_data.get('structure') == 'range':
             current_support = market_data.get('current_support')
             current_resistance = market_data.get('current_resistance')
             range_buffer = max(atr * 0.25, 4 if is_xau else current_price * 0.0002)
@@ -1533,26 +1454,6 @@ Return this exact JSON structure (no markdown, no extra text):
                 f"Range exits applied: action={decision['action']} support={current_support} "
                 f"resistance={current_resistance} SL={stop_loss} TP={take_profit}"
             )
-
-        if is_xau:
-            final_tp_cap = 150
-            if is_scalp_profile or trade_style == 'scalping':
-                final_tp_cap = min(final_tp_cap, SCALP_MAX_TP_PIPS)
-            elif structure == 'range':
-                final_tp_cap = min(final_tp_cap, XAU_RANGE_MAX_TP_PIPS)
-            elif trade_style == 'daytrade':
-                final_tp_cap = min(final_tp_cap, XAU_DAYTRADE_MAX_TP_PIPS)
-            elif trade_style == 'swing':
-                final_tp_cap = min(final_tp_cap, XAU_SWING_MAX_TP_PIPS)
-
-            tp_dist_pips = abs(take_profit - current_price) / pip_size if pip_size > 0 else 0
-            if tp_dist_pips > final_tp_cap:
-                logger.warning(
-                    f"Final XAU TP distance cap: {tp_dist_pips:.1f} -> {final_tp_cap} pips "
-                    f"(style={trade_style}, structure={structure})"
-                )
-                tp_distance = final_tp_cap * pip_size
-                take_profit = current_price + tp_distance if decision['action'] == 'BUY' else current_price - tp_distance
 
         decimals = 2 if is_xau else 5
         # Safety cap when forcing trades
@@ -1587,24 +1488,6 @@ Return this exact JSON structure (no markdown, no extra text):
         }
 
         entry_plan = self.calculate_entry_plan(decision, market_data, stop_loss, take_profit)
-
-        # Final safety: block absurd XAU pending entries even if upstream logic suggests them.
-        if is_xau and entry_plan.get('entry_mode') == 'LIMIT':
-            planned_entry = entry_plan.get('entry_price')
-            if isinstance(planned_entry, (int, float)):
-                max_gap = XAU_MAX_LIMIT_ENTRY_GAP_PIPS * pip_size
-                gap = abs(float(planned_entry) - current_price)
-                if gap > max_gap:
-                    logger.warning(
-                        f"XAU LIMIT entry too far from market ({gap / pip_size:.1f} pips) - forcing MARKET entry"
-                    )
-                    entry_plan['entry_price'] = round(current_price, 2)
-                    entry_plan['entry_mode'] = 'MARKET'
-                    entry_plan['entry_status'] = 'ENTER_NOW'
-                    entry_plan['entry_reason'] = (
-                        f"Limit gap capped at {XAU_MAX_LIMIT_ENTRY_GAP_PIPS} pips; switched to market"
-                    )
-
         trade_order['entry_price'] = entry_plan['entry_price']
         trade_order['entry_mode'] = entry_plan['entry_mode']
         trade_order['entry_status'] = entry_plan.get('entry_status', 'PLACE_LIMIT')
