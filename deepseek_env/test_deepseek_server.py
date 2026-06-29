@@ -88,7 +88,7 @@ class TestDeepSeekServer(unittest.TestCase):
             'suggested_risk_reward': 1.5,
             'suggested_stop_loss_pips': 30,
             'suggested_take_profit_pips': 45,
-            
+            'suggested_exit': 'normal'
         }
 
         trade_order = trader.execute_trade_decision(decision, analysis, equity=100000)
@@ -179,7 +179,7 @@ class TestDeepSeekServer(unittest.TestCase):
             'suggested_risk_reward': 1.5,
             'suggested_stop_loss_pips': 40000,
             'suggested_take_profit_pips': 30000,
-            
+            'suggested_exit': 'early'
         }
         trade_order = trader.execute_trade_decision(decision, analysis, equity=100000)
         self.assertEqual(trade_order['action'], 'SELL')

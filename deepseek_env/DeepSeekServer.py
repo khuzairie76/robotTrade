@@ -644,6 +644,7 @@ Your JSON must include:
 - suggested_risk_reward: float
 - suggested_stop_loss_pips: integer
 - suggested_take_profit_pips: integer
+- suggested_exit: "early" or "hold" or "normal"
 
 Use market structure and indicator context to decide whether a smaller TP with earlier exit is better than the usual target.
 Return this exact JSON structure (no markdown, no extra text):
@@ -655,6 +656,7 @@ Return this exact JSON structure (no markdown, no extra text):
   "suggested_risk_reward": <float, e.g. 1.5>,
   "suggested_stop_loss_pips": <int>,
   "suggested_take_profit_pips": <int>,
+  "suggested_exit": "early" or "hold" or "normal"
 }}"""
 
         try:
@@ -707,7 +709,7 @@ Return this exact JSON structure (no markdown, no extra text):
                     raise
 
             # Validate required fields
-            required = {"action", "confidence", "reasoning", "risk_assessment", "suggested_risk_reward", "suggested_stop_loss_pips", "suggested_take_profit_pips"}
+            required = {"action", "confidence", "reasoning", "risk_assessment", "suggested_risk_reward", "suggested_stop_loss_pips", "suggested_take_profit_pips", "suggested_exit"}
             if not required.issubset(decision.keys()):
                 logger.warning(f"AI response missing fields: {decision}")
                 return None
@@ -824,7 +826,8 @@ Return this exact JSON structure (no markdown, no extra text):
                           "risk_assessment": "medium",
                           "suggested_risk_reward": risk_reward,
                           "suggested_stop_loss_pips": 30,
-                          "suggested_take_profit_pips": tp_pips}
+                          "suggested_take_profit_pips": tp_pips,
+                          "suggested_exit": exit_mode}
                 if is_buy:
                     result["action"] = "BUY"
                 else:
@@ -842,7 +845,8 @@ Return this exact JSON structure (no markdown, no extra text):
                     "reasoning": f"Rule-based BUY score {buy_score} {('('+pattern+')' if pattern!='none' else '')}",
                     "risk_assessment": "medium", "suggested_risk_reward": 1.5,
                     "suggested_stop_loss_pips": 30,
-                    "suggested_take_profit_pips": 45}
+                    "suggested_take_profit_pips": 45,
+                    "suggested_exit": "normal"}
 
         elif sell_score >= 4 and sell_score > buy_score:
             confidence = min(40 + (sell_score * 5), 80)
@@ -850,13 +854,15 @@ Return this exact JSON structure (no markdown, no extra text):
                     "reasoning": f"Rule-based SELL score {sell_score} {('('+pattern+')' if pattern!='none' else '')}",
                     "risk_assessment": "medium", "suggested_risk_reward": 1.5,
                     "suggested_stop_loss_pips": 30,
-                    "suggested_take_profit_pips": 45}
+                    "suggested_take_profit_pips": 45,
+                    "suggested_exit": "normal"}
 
         return {"action": "HOLD", "confidence": 30,
                 "reasoning": f"No clear signal from rules {('('+pattern+')' if pattern!='none' else '')}",
                 "risk_assessment": "high", "suggested_risk_reward": 1.5,
                 "suggested_stop_loss_pips": 30,
-                "suggested_take_profit_pips": 45}
+                "suggested_take_profit_pips": 45,
+                "suggested_exit": "hold"}
 
     def execute_trade_decision(self, decision: dict, market_data: dict, equity: float) -> dict:
         forced = False
@@ -896,6 +902,8 @@ Return this exact JSON structure (no markdown, no extra text):
 
         suggested_sl_pips = decision.get('suggested_stop_loss_pips')
         suggested_tp_pips = decision.get('suggested_take_profit_pips')
+        suggested_exit = decision.get('suggested_exit', 'normal')
+
         pip_size = self.risk_manager.get_pip_size(symbol)
 
         # Clamp unreasonable gold pip suggestions so bad AI output doesn't create extreme stops.
@@ -995,6 +1003,7 @@ Return this exact JSON structure (no markdown, no extra text):
             "confidence": decision['confidence'],
             "reasoning": decision.get('reasoning', ''),
             "forced": forced,
+            "suggested_exit": suggested_exit,
             "suggested_stop_loss_pips": suggested_sl_pips,
             "suggested_take_profit_pips": suggested_tp_pips,
             "pattern": market_data.get('pattern'),
