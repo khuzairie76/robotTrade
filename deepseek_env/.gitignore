@@ -1,0 +1,7 @@
+# Created by venv; see https://docs.python.org/3/library/venv.html
+*
+!.gitignore
+!DeepSeekServer.py
+!DeepSeekTraderBTC.mq5
+!deepseektraderxau.mq5
+!test_deepseek_server.py
