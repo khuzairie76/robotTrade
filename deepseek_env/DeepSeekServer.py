@@ -20,7 +20,7 @@ load_dotenv()
 DEEPSEEK_API_KEY = os.getenv('DEEPSEEK_API_KEY', 'your-api-key-here')
 DEEPSEEK_BASE_URL = os.getenv('DEEPSEEK_BASE_URL', 'http://localhost:11434/v1')
 RISK_PER_TRADE = 0.005
-MAX_DAILY_TRADES = 10
+MAX_DAILY_TRADES = 500
 SERVER_PORT = 5000
 MIN_CONFIDENCE = 0  # Set to 0 for testing, 60 for live trading
 
