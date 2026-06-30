@@ -30,6 +30,7 @@ input ENUM_TIMEFRAMES TriggerTimeframe = PERIOD_M15;         // Entry timeframe 
 input double   MaxXauStopPips   = 60.0;                      // Hard max stop distance for XAU (pips)
 input double   MaxXauTakeProfitPips = 120.0;                 // Hard max TP distance for XAU (pips)
 input double   MaxXauEntryGapPips = 35.0;                    // Max pending entry gap from market for XAU (pips)
+input int      PendingOrderMaxMinutes = 45;                  // Auto-cancel untouched pending orders after N minutes
 
 CTrade trade;
 CPositionInfo positionInfo;
@@ -114,6 +115,9 @@ void OnTick()
         Print("New day - daily trade counter reset");
     }
 
+    // Clean up stale pending entries so the EA can request fresh setups.
+    DeleteStalePendingOrders();
+
     if(dailyTrades >= MaxDailyTrades)
         return;
 
@@ -190,6 +194,48 @@ bool DeletePendingOrders()
             }
         }
     }
+    return deleted;
+}
+
+bool DeleteStalePendingOrders()
+{
+    if(PendingOrderMaxMinutes <= 0)
+        return false;
+
+    bool deleted = false;
+    datetime now = TimeCurrent();
+    int maxAgeSec = PendingOrderMaxMinutes * 60;
+
+    for(int i = OrdersTotal() - 1; i >= 0; i--)
+    {
+        if(orderInfo.SelectByIndex(i))
+        {
+            if(orderInfo.Symbol() == g_tradeSymbol &&
+               orderInfo.Magic() == MagicNumber)
+            {
+                datetime setupTime = orderInfo.TimeSetup();
+                int ageSec = (int)(now - setupTime);
+                if(ageSec >= maxAgeSec)
+                {
+                    ulong ticket = orderInfo.Ticket();
+                    if(trade.OrderDelete(ticket))
+                    {
+                        Print("Deleted stale pending order ticket: ", ticket,
+                              " | Age: ", ageSec, " sec");
+                        deleted = true;
+                    }
+                    else
+                    {
+                        Print("Failed to delete stale pending order ticket: ", ticket,
+                              " | Age: ", ageSec, " sec",
+                              " | RetCode: ", trade.ResultRetcode(),
+                              " | ", trade.ResultRetcodeDescription());
+                    }
+                }
+            }
+        }
+    }
+
     return deleted;
 }
 

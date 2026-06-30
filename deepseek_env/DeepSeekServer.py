@@ -143,10 +143,8 @@ trading_state = {
 class RiskManager:
     @staticmethod
     def calculate_position_size(equity, entry_price, stop_loss, symbol=None, risk_percent=0.005, confirmed=False, confidence=0):
-        if confirmed and confidence >= 70:
-            risk_percent = min(risk_percent * 1.2, 0.0075)
-        elif confirmed and confidence >= 60:
-            risk_percent = min(risk_percent * 1.1, 0.006)
+        # Hard guardrail: never allow risk budget above configured max per trade.
+        risk_percent = min(float(risk_percent), float(RISK_PER_TRADE))
 
         risk_amount = equity * risk_percent
         price_risk = abs(entry_price - stop_loss)
@@ -1735,6 +1733,66 @@ Return this exact JSON structure (no markdown, no extra text):
         trade_order['entry_status'] = entry_plan.get('entry_status', 'PLACE_LIMIT')
         trade_order['entry_reason'] = entry_plan['entry_reason']
 
+        # Final risk enforcement: size with final entry and final stop, then hard-cap at max 0.5% risk.
+        risk_entry_price = entry_plan.get('entry_price')
+        if not isinstance(risk_entry_price, (int, float)):
+            risk_entry_price = current_price
+        risk_entry_price = float(risk_entry_price)
+
+        price_risk = abs(risk_entry_price - stop_loss)
+        contract_size = self.risk_manager.get_contract_size(symbol)
+        max_risk_amount = float(equity) * float(RISK_PER_TRADE)
+
+        if price_risk <= 0 or contract_size <= 0:
+            return {
+                "action": "HOLD",
+                "reason": "Invalid risk geometry (entry/stop)"
+            }
+
+        max_volume_by_risk = max_risk_amount / (price_risk * contract_size)
+
+        base_position_size = self.risk_manager.calculate_position_size(
+            equity,
+            risk_entry_price,
+            stop_loss,
+            market_data.get('symbol'),
+            RISK_PER_TRADE,
+            confirmed=market_data.get('pattern_confirmed', False),
+            confidence=decision.get('confidence', 0)
+        )
+        martingale_position_size = self.risk_manager.apply_martingale_multiplier(base_position_size)
+        position_size = min(martingale_position_size, max_volume_by_risk)
+
+        # If minimum tradable lot would violate max risk, skip the trade.
+        assumed_min_lot = 0.01
+        min_lot_risk_amount = price_risk * contract_size * assumed_min_lot
+        if position_size < assumed_min_lot:
+            if min_lot_risk_amount > max_risk_amount:
+                logger.warning(
+                    f"Skipping trade: min lot risk {min_lot_risk_amount:.2f} exceeds cap {max_risk_amount:.2f} "
+                    f"(entry={risk_entry_price}, stop={stop_loss})"
+                )
+                return {
+                    "action": "HOLD",
+                    "reason": "Stop too wide for 0.5% risk cap at minimum lot"
+                }
+            position_size = assumed_min_lot
+
+        if martingale_position_size > max_volume_by_risk:
+            logger.info(
+                f"Martingale clipped by risk cap: {martingale_position_size:.4f} -> {position_size:.4f} lots"
+            )
+
+        # Keep a sensible precision for MT5 volume handling.
+        position_size = round(position_size, 2)
+        max_volume_by_risk = round(max_volume_by_risk, 4)
+
+        if FORCE_TRADES and MAX_FORCE_VOLUME and position_size > MAX_FORCE_VOLUME:
+            logger.info(f"Capping forced position size {position_size} -> {MAX_FORCE_VOLUME}")
+            position_size = MAX_FORCE_VOLUME
+
+        trade_order['volume'] = position_size
+
         trading_state['daily_trades'] += 1
         trading_state['last_trade_order'] = trade_order
         trading_state['last_trade_time'] = datetime.now().isoformat()
@@ -1746,6 +1804,10 @@ Return this exact JSON structure (no markdown, no extra text):
                     f"{market_data['symbol']} @ {current_price} | "
                     f"SL: {stop_loss} | TP: {take_profit} | "
                     f"Confidence: {decision['confidence']}% | forced={forced}")
+        logger.info(
+            f"Risk check: cap=${max_risk_amount:.2f} risk_entry={risk_entry_price:.2f} "
+            f"stop={stop_loss:.2f} max_lots={max_volume_by_risk:.4f} final_lots={position_size:.2f}"
+        )
 
         return trade_order
 
