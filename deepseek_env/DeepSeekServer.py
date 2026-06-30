@@ -22,7 +22,7 @@ DEEPSEEK_API_KEY = os.getenv('DEEPSEEK_API_KEY', 'your-api-key-here')
 DEEPSEEK_BASE_URL = os.getenv('DEEPSEEK_BASE_URL', 'http://localhost:11434/v1')
 RISK_PER_TRADE = 0.005
 MAX_DAILY_TRADES = 9999
-SERVER_PORT = 5000
+SERVER_PORT = 5003
 MIN_CONFIDENCE = int(os.getenv('MIN_CONFIDENCE', '55'))
 
 # XAU-specific sizing: XAUUSD uses 0.1 pip steps for risk distance.

@@ -14,7 +14,7 @@
 #include <Trade\PositionInfo.mqh>
 #include <Trade\OrderInfo.mqh>
 
-input string   ServerURL        = "http://127.0.0.1:5000";  // DeepSeek Server URL
+input string   ServerURL        = "http://127.0.0.1:5003";  // DeepSeek Server URL
 input string   TradeSymbol      = "";                       // Leave empty to use chart symbol
 input ENUM_TIMEFRAMES TradeTimeframe = PERIOD_H1;            // Trading Timeframe
 input double   RiskPercent      = 0.5;                       // Risk per trade (%)
@@ -30,6 +30,7 @@ input ENUM_TIMEFRAMES TriggerTimeframe = PERIOD_M15;         // Entry timeframe 
 input double   MaxXauStopPips   = 60.0;                      // Hard max stop distance for XAU (pips)
 input double   MaxXauTakeProfitPips = 120.0;                 // Hard max TP distance for XAU (pips)
 input double   MaxXauEntryGapPips = 35.0;                    // Max pending entry gap from market for XAU (pips)
+input int      PendingOrderTimeoutMinutes = 120;             // Auto-cancel pending limit orders after N minutes
 input double   MinConfidenceToTrade = 55.0;                  // Skip low-confidence signals
 input int      MinSecondsBetweenEntries = 900;               // Cooldown between new entries
 
@@ -107,6 +108,8 @@ void OnTick()
     if(!IsTradingAllowed())
         return;
 
+    CancelExpiredPendingOrders();
+
     MqlDateTime dt;
     TimeCurrent(dt);
     static int lastDay = -1;
@@ -166,6 +169,47 @@ bool HasPendingOrder()
         }
     }
     return false;
+}
+
+bool CancelExpiredPendingOrders()
+{
+    if(PendingOrderTimeoutMinutes <= 0)
+        return false;
+
+    bool deleted = false;
+    int timeoutSeconds = PendingOrderTimeoutMinutes * 60;
+
+    for(int i = OrdersTotal() - 1; i >= 0; i--)
+    {
+        if(orderInfo.SelectByIndex(i))
+        {
+            if(orderInfo.Symbol() == g_tradeSymbol &&
+               orderInfo.Magic() == MagicNumber)
+            {
+                datetime setupTime = orderInfo.TimeSetup();
+                int ageSeconds = (int)(TimeCurrent() - setupTime);
+
+                if(ageSeconds >= timeoutSeconds)
+                {
+                    ulong ticket = orderInfo.Ticket();
+                    if(trade.OrderDelete(ticket))
+                    {
+                        Print("Auto-canceled expired pending order ticket: ", ticket,
+                              " | age: ", ageSeconds, "s");
+                        deleted = true;
+                    }
+                    else
+                    {
+                        Print("Failed to auto-cancel expired pending ticket: ", ticket,
+                              " | RetCode: ", trade.ResultRetcode(),
+                              " | ", trade.ResultRetcodeDescription());
+                    }
+                }
+            }
+        }
+    }
+
+    return deleted;
 }
 
 bool DeletePendingOrders()
@@ -493,6 +537,8 @@ string GetJSONObject(string json, string key)
 //+------------------------------------------------------------------+
 void ProcessServerResponse(string response)
 {
+    CancelExpiredPendingOrders();
+
     if(StringFind(response, "\"error\"") != -1)
     {
         Print("Server error: ", GetJSONValue(response, "error"));
@@ -722,17 +768,25 @@ void ExecuteTrade(string tradeOrderStr)
 
     if(usePending)
     {
+        ENUM_ORDER_TYPE_TIME orderTimeType = ORDER_TIME_GTC;
+        datetime expiration = 0;
+        if(PendingOrderTimeoutMinutes > 0)
+        {
+            orderTimeType = ORDER_TIME_SPECIFIED;
+            expiration = TimeCurrent() + (PendingOrderTimeoutMinutes * 60);
+        }
+
         if(action == "BUY")
         {
             if(entryPrice < ask)
-                result = trade.BuyLimit(volume, entryPrice, g_tradeSymbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0, comment);
+                result = trade.BuyLimit(volume, entryPrice, g_tradeSymbol, stopLoss, takeProfit, orderTimeType, expiration, comment);
             else
                 result = trade.Buy(volume, g_tradeSymbol, ask, stopLoss, takeProfit, comment);
         }
         else if(action == "SELL")
         {
             if(entryPrice > bid)
-                result = trade.SellLimit(volume, entryPrice, g_tradeSymbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0, comment);
+                result = trade.SellLimit(volume, entryPrice, g_tradeSymbol, stopLoss, takeProfit, orderTimeType, expiration, comment);
             else
                 result = trade.Sell(volume, g_tradeSymbol, bid, stopLoss, takeProfit, comment);
         }
