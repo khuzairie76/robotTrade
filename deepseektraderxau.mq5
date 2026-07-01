@@ -14,7 +14,7 @@
 #include <Trade\PositionInfo.mqh>
 #include <Trade\OrderInfo.mqh>
 
-input string   ServerURL        = "http://127.0.0.1:5000";  // DeepSeek Server URL
+input string   ServerURL        = "http://127.0.0.1:5004";  // DeepSeek Server URL
 input string   TradeSymbol      = "";                       // Leave empty to use chart symbol
 input ENUM_TIMEFRAMES TradeTimeframe = PERIOD_H1;            // Trading Timeframe
 input double   RiskPercent      = 0.5;                       // Risk per trade (%)
@@ -23,6 +23,8 @@ input int      MagicNumber      = 2024002;                   // EA Magic Number
 input int      MaxBars          = 100;                       // Bars for analysis
 input int      ServerTimeout    = 5000;                      // Server timeout (ms)
 input int      CheckInterval    = 300;                       // Seconds between checks
+input double   DailyProfitCap   = 0.0;                       // Stop new entries when daily realized PnL >= cap (account currency, 0=off)
+input double   DailyLossCap     = 0.0;                       // Stop new entries when daily realized PnL <= -cap (account currency, 0=off)
 input ENUM_TIMEFRAMES DadTimeframe     = PERIOD_D1;          // Higher timeframe (Dad)
 input ENUM_TIMEFRAMES MotherTimeframe  = PERIOD_H4;          // Bias timeframe (Mother)
 input ENUM_TIMEFRAMES BabyTimeframe    = PERIOD_H1;          // Setup timeframe (Baby)
@@ -43,6 +45,89 @@ double   currentEquity = 0;
 char   g_resultData[];
 string g_responseHeaders;
 string g_tradeSymbol = "";
+
+string g_lastAction = "";
+string g_lastPattern = "";
+string g_lastPatternConfirmed = "";
+string g_lastPatternReason = "";
+string g_lastPatternWeight = "";
+string g_lastTradeStyle = "";
+string g_lastStructure = "";
+string g_lastChoch = "";
+double g_lastSignalVolume = 0.0;
+double g_lastSignalStopLoss = 0.0;
+double g_lastSignalTakeProfit = 0.0;
+double g_lastSignalConfidence = 0.0;
+double g_lastEntryPrice = 0.0;
+datetime g_lastEntryTime = 0;
+long g_lastPositionId = 0;
+ulong g_lastReportedCloseDeal = 0;
+double g_dailyRealizedPnl = 0.0;
+int g_dailyDayKey = -1;
+
+int CurrentDayKey()
+{
+    MqlDateTime dt;
+    TimeCurrent(dt);
+    return dt.year * 10000 + dt.mon * 100 + dt.day;
+}
+
+void EnsureDailyState()
+{
+    int dayKey = CurrentDayKey();
+    if(g_dailyDayKey == -1)
+    {
+        g_dailyDayKey = dayKey;
+        return;
+    }
+
+    if(dayKey != g_dailyDayKey)
+    {
+        g_dailyDayKey = dayKey;
+        dailyTrades = 0;
+        g_dailyRealizedPnl = 0.0;
+        Print("New day - counters reset (daily trades and daily realized PnL)");
+    }
+}
+
+bool IsDailyPnLCapReached(string &reason)
+{
+    reason = "";
+
+    if(DailyProfitCap > 0.0 && g_dailyRealizedPnl >= DailyProfitCap)
+    {
+        reason = StringFormat("Daily profit cap reached: %.2f >= %.2f", g_dailyRealizedPnl, DailyProfitCap);
+        return true;
+    }
+
+    if(DailyLossCap > 0.0 && g_dailyRealizedPnl <= -MathAbs(DailyLossCap))
+    {
+        reason = StringFormat("Daily loss cap reached: %.2f <= %.2f", g_dailyRealizedPnl, -MathAbs(DailyLossCap));
+        return true;
+    }
+
+    return false;
+}
+
+string JsonEscape(string value)
+{
+    string escaped = value;
+    StringReplace(escaped, "\\", "\\\\");
+    StringReplace(escaped, "\"", "\\\"");
+    StringReplace(escaped, "\r", "\\r");
+    StringReplace(escaped, "\n", "\\n");
+    StringReplace(escaped, "\t", "\\t");
+    return escaped;
+}
+
+long PositionIdFromDeal(ulong dealTicket)
+{
+    if(dealTicket == 0)
+        return 0;
+    if(!HistoryDealSelect(dealTicket))
+        return 0;
+    return (long)HistoryDealGetInteger(dealTicket, DEAL_POSITION_ID);
+}
 
 //+------------------------------------------------------------------+
 string ResolveTradeSymbol()
@@ -80,6 +165,9 @@ int OnInit()
     Print("Trade Symbol: ", g_tradeSymbol);
     Print("Timeframe: ", EnumToString(TradeTimeframe));
     Print("Risk/trade: ", DoubleToString(RiskPercent, 1), "%");
+        Print("Daily PnL caps: profit=", DoubleToString(DailyProfitCap, 2),
+            " loss=", DoubleToString(DailyLossCap, 2),
+            " (0 means disabled)");
     Print("Server: ", ServerURL);
     Print("Check every: ", CheckInterval, " seconds");
         Print("MTF hierarchy: Dad=", EnumToString(DadTimeframe),
@@ -105,18 +193,17 @@ void OnTick()
     if(!IsTradingAllowed())
         return;
 
-    MqlDateTime dt;
-    TimeCurrent(dt);
-    static int lastDay = -1;
-    if(dt.day != lastDay)
-    {
-        dailyTrades = 0;
-        lastDay = dt.day;
-        Print("New day - daily trade counter reset");
-    }
+    EnsureDailyState();
 
     // Clean up stale pending entries so the EA can request fresh setups.
     DeleteStalePendingOrders();
+
+    string pnlCapReason = "";
+    if(IsDailyPnLCapReached(pnlCapReason))
+    {
+        Print("Daily PnL cap active - skipping new entries. ", pnlCapReason);
+        return;
+    }
 
     if(dailyTrades >= MaxDailyTrades)
         return;
@@ -611,6 +698,9 @@ void ExecuteTrade(string tradeOrderStr)
     string pattern_confirmed = GetJSONValue(tradeOrderStr, "pattern_confirmed");
     string pattern_reason    = GetJSONValue(tradeOrderStr, "pattern_reason");
     string pattern_weight    = GetJSONValue(tradeOrderStr, "pattern_weight");
+    string trade_style       = GetJSONValue(tradeOrderStr, "trade_style");
+    string structure         = GetJSONValue(tradeOrderStr, "structure");
+    string change_of_character = GetJSONValue(tradeOrderStr, "change_of_character");
 
     Print("--- Trade Signal ---");
     Print("Action: ", action);
@@ -773,8 +863,26 @@ void ExecuteTrade(string tradeOrderStr)
     {
         Print("Trade executed successfully!");
         dailyTrades++;
+
+        g_lastAction = action;
+        g_lastPattern = pattern;
+        g_lastPatternConfirmed = pattern_confirmed;
+        g_lastPatternReason = pattern_reason;
+        g_lastPatternWeight = pattern_weight;
+        g_lastTradeStyle = trade_style;
+        g_lastStructure = structure;
+        g_lastChoch = change_of_character;
+        g_lastSignalVolume = volume;
+        g_lastSignalStopLoss = stopLoss;
+        g_lastSignalTakeProfit = takeProfit;
+        g_lastSignalConfidence = confidence;
+        g_lastEntryPrice = refPrice;
+        g_lastEntryTime = TimeCurrent();
+        g_lastPositionId = PositionIdFromDeal(trade.ResultDeal());
+
         SendTradeResult(volume, action, stopLoss, takeProfit, confidence,
-                        pattern, pattern_confirmed, pattern_reason, pattern_weight, "entry", "unknown");
+                        pattern, pattern_confirmed, pattern_reason, pattern_weight, "entry", "unknown",
+                        0.0, refPrice, 0, trade_style, structure, change_of_character, g_lastPositionId);
     }
     else
     {
@@ -788,20 +896,41 @@ void ExecuteTrade(string tradeOrderStr)
 void SendTradeResult(double volume, string action,
                      double stopLoss, double takeProfit, double confidence,
                      string pattern, string pattern_confirmed, string pattern_reason,
-                     string pattern_weight, string result, string outcome)
+                     string pattern_weight, string result, string outcome,
+                     double pnl = 0.0, double close_price = 0.0, int hold_seconds = 0,
+                     string trade_style = "", string structure = "", string change_of_character = "",
+                     long position_id = 0)
 {
     string url     = ServerURL + "/api/trade_result";
     string headers = "Content-Type: application/json\r\n";
+
+    string safeSymbol = JsonEscape(g_tradeSymbol);
+    string safeAction = JsonEscape(action);
+    string safePattern = JsonEscape(pattern);
+    string safePatternConfirmed = JsonEscape(pattern_confirmed);
+    string safePatternReason = JsonEscape(pattern_reason);
+    string safePatternWeight = JsonEscape(pattern_weight);
+    string safeResult = JsonEscape(result);
+    string safeOutcome = JsonEscape(outcome);
+    string safeTradeStyle = JsonEscape(trade_style);
+    string safeStructure = JsonEscape(structure);
+    string safeChoch = JsonEscape(change_of_character);
 
     string json = StringFormat(
         "{\"symbol\":\"%s\",\"action\":\"%s\",\"volume\":%.2f,"
         "\"stop_loss\":%.5f,\"take_profit\":%.5f,\"confidence\":%.1f,"
         "\"pattern\":\"%s\",\"pattern_confirmed\":\"%s\","
         "\"pattern_reason\":\"%s\",\"pattern_weight\":\"%s\","
-        "\"result\":\"%s\",\"outcome\":\"%s\",\"time\":\"%s\"}",
-        g_tradeSymbol, action, volume, stopLoss, takeProfit, confidence,
-        pattern, pattern_confirmed, pattern_reason, pattern_weight,
-        result, outcome, TimeToString(TimeCurrent())
+        "\"result\":\"%s\",\"outcome\":\"%s\","
+        "\"pnl\":%.2f,\"close_price\":%.5f,\"hold_seconds\":%d,"
+        "\"trade_style\":\"%s\",\"structure\":\"%s\",\"change_of_character\":\"%s\","
+        "\"position_id\":%I64d,\"time\":\"%s\"}",
+        safeSymbol, safeAction, volume, stopLoss, takeProfit, confidence,
+        safePattern, safePatternConfirmed, safePatternReason, safePatternWeight,
+        safeResult, safeOutcome,
+        pnl, close_price, hold_seconds,
+        safeTradeStyle, safeStructure, safeChoch,
+        position_id, TimeToString(TimeCurrent())
     );
 
     char postData[];
@@ -819,9 +948,103 @@ void SendTradeResult(double volume, string action,
 }
 
 //+------------------------------------------------------------------+
+void OnTradeTransaction(const MqlTradeTransaction &trans,
+                        const MqlTradeRequest &request,
+                        const MqlTradeResult &result)
+{
+    EnsureDailyState();
+
+    if(trans.type != TRADE_TRANSACTION_DEAL_ADD || trans.deal == 0)
+        return;
+
+    if(!HistoryDealSelect(trans.deal))
+        return;
+
+    string symbol = HistoryDealGetString(trans.deal, DEAL_SYMBOL);
+    long magic = (long)HistoryDealGetInteger(trans.deal, DEAL_MAGIC);
+    if(symbol != g_tradeSymbol || magic != MagicNumber)
+        return;
+
+    int entryType = (int)HistoryDealGetInteger(trans.deal, DEAL_ENTRY);
+    datetime dealTime = (datetime)HistoryDealGetInteger(trans.deal, DEAL_TIME);
+    double dealPrice = HistoryDealGetDouble(trans.deal, DEAL_PRICE);
+    double dealVolume = HistoryDealGetDouble(trans.deal, DEAL_VOLUME);
+    long positionId = (long)HistoryDealGetInteger(trans.deal, DEAL_POSITION_ID);
+
+    if(entryType == DEAL_ENTRY_IN)
+    {
+        g_lastEntryTime = dealTime;
+        g_lastEntryPrice = dealPrice;
+        g_lastPositionId = positionId;
+        return;
+    }
+
+    if(entryType != DEAL_ENTRY_OUT && entryType != DEAL_ENTRY_OUT_BY)
+        return;
+
+    if(g_lastReportedCloseDeal == trans.deal)
+        return;
+    g_lastReportedCloseDeal = trans.deal;
+
+    double profit = HistoryDealGetDouble(trans.deal, DEAL_PROFIT)
+                  + HistoryDealGetDouble(trans.deal, DEAL_SWAP)
+                  + HistoryDealGetDouble(trans.deal, DEAL_COMMISSION);
+
+    g_dailyRealizedPnl += profit;
+
+    string outcome = "breakeven";
+    if(profit > 0.0)
+        outcome = "win";
+    else if(profit < 0.0)
+        outcome = "loss";
+
+    int holdSeconds = 0;
+    if(g_lastEntryTime > 0 && dealTime >= g_lastEntryTime)
+        holdSeconds = (int)(dealTime - g_lastEntryTime);
+
+    Print("Closed trade detected. Deal=", trans.deal,
+          " PositionID=", positionId,
+          " PnL=", DoubleToString(profit, 2),
+          " DailyRealizedPnL=", DoubleToString(g_dailyRealizedPnl, 2),
+          " Outcome=", outcome,
+          " HoldSec=", holdSeconds);
+
+    string pnlCapReason = "";
+    if(IsDailyPnLCapReached(pnlCapReason))
+        Print("Daily PnL cap reached after close event: ", pnlCapReason);
+
+    SendTradeResult(
+        dealVolume > 0.0 ? dealVolume : g_lastSignalVolume,
+        g_lastAction,
+        g_lastSignalStopLoss,
+        g_lastSignalTakeProfit,
+        g_lastSignalConfidence,
+        g_lastPattern,
+        g_lastPatternConfirmed,
+        g_lastPatternReason,
+        g_lastPatternWeight,
+        "close",
+        outcome,
+        profit,
+        dealPrice,
+        holdSeconds,
+        g_lastTradeStyle,
+        g_lastStructure,
+        g_lastChoch,
+        positionId
+    );
+}
+
+//+------------------------------------------------------------------+
 void OnTimer()
 {
+    EnsureDailyState();
+
+    string pnlCapReason = "";
+    bool pnlCapHit = IsDailyPnLCapReached(pnlCapReason);
     Print("Status - Daily trades: ", dailyTrades, "/", MaxDailyTrades,
+          " | Daily Realized PnL: ", DoubleToString(g_dailyRealizedPnl, 2),
+          " | PnL cap hit: ", (pnlCapHit ? "YES" : "NO"),
           " | Equity: $", DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2),
           " | Open positions: ", PositionsTotal());
 }

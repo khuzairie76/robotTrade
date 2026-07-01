@@ -7,7 +7,6 @@ FIXED VERSION: Added get_ai_decision, fixed signal logic, proper error handling
 import os
 import json
 import logging
-import re
 from datetime import datetime
 from flask import Flask, request, jsonify
 import numpy as np
@@ -22,7 +21,9 @@ DEEPSEEK_API_KEY = os.getenv('DEEPSEEK_API_KEY', 'your-api-key-here')
 DEEPSEEK_BASE_URL = os.getenv('DEEPSEEK_BASE_URL', 'http://localhost:11434/v1')
 RISK_PER_TRADE = 0.005
 MAX_DAILY_TRADES = 9999
-SERVER_PORT = 5000
+DAILY_PROFIT_CAP = float(os.getenv('DAILY_PROFIT_CAP', '0'))
+DAILY_LOSS_CAP = float(os.getenv('DAILY_LOSS_CAP', '0'))
+SERVER_PORT = 5004
 MIN_CONFIDENCE = 0  # Set to 0 for testing, 60 for live trading
 
 # XAU-specific sizing: XAUUSD uses 0.1 pip steps for risk distance.
@@ -53,6 +54,10 @@ XAU_MIN_STOP_SPREAD_MULTIPLIER = 3.0
 XAU_MIN_TP_SPREAD_MULTIPLIER = 4.0
 XAU_DEFAULT_MIN_RR = 1.2
 XAU_DEFAULT_MAX_RR = 2.2
+XAU_SR_ANCHOR_MAX_ATR_MULTIPLIER = 6.0
+XAU_SR_FALLBACK_MAX_DISTANCE_PIPS = 70
+LOGIC_SR_STOP_MAX_ATR_MULTIPLIER = 3.5
+LOGIC_SR_STOP_MAX_DISTANCE_PIPS = 80
 XAU_SANITY_MIN = float(os.getenv('XAU_SANITY_MIN', '2500'))
 XAU_SANITY_MAX = float(os.getenv('XAU_SANITY_MAX', '5000'))
 MAX_PRICE_DRIFT_VS_QUOTE = float(os.getenv('MAX_PRICE_DRIFT_VS_QUOTE', '0.03'))
@@ -107,6 +112,74 @@ def update_chart_style_weight(tag: str, outcome: str):
     chart_style_scores[tag] = round(current * PATTERN_WEIGHT_DECAY, 2)
     logger.info(f"Chart style weight updated: {tag} -> {chart_style_scores[tag]} (outcome={outcome})")
 
+
+def extract_first_json_object(raw_text: str):
+    """Extract and parse the first valid JSON object found in text."""
+    if not raw_text:
+        return None
+
+    text = raw_text.strip()
+    if text.startswith("```"):
+        blocks = text.split("```")
+        if len(blocks) > 1:
+            text = blocks[1]
+            if text.startswith("json"):
+                text = text[4:]
+            text = text.strip()
+
+    decoder = json.JSONDecoder()
+    for start in range(len(text)):
+        if text[start] != '{':
+            continue
+        try:
+            obj, _ = decoder.raw_decode(text[start:])
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
+def normalize_ai_decision(decision: dict) -> dict | None:
+    required = {
+        "action", "confidence", "reasoning", "risk_assessment",
+        "suggested_risk_reward", "suggested_stop_loss_pips", "suggested_take_profit_pips"
+    }
+    if not isinstance(decision, dict) or not required.issubset(decision.keys()):
+        return None
+
+    normalized = dict(decision)
+    normalized['action'] = str(normalized.get('action', 'HOLD')).upper()
+    if normalized['action'] not in ('BUY', 'SELL', 'HOLD', 'SCALP'):
+        normalized['action'] = 'HOLD'
+
+    try:
+        normalized['confidence'] = int(float(normalized.get('confidence', 0) or 0))
+    except Exception:
+        normalized['confidence'] = 0
+    normalized['confidence'] = max(0, min(100, normalized['confidence']))
+
+    try:
+        normalized['suggested_risk_reward'] = float(normalized.get('suggested_risk_reward', XAU_DEFAULT_RISK_REWARD) or XAU_DEFAULT_RISK_REWARD)
+    except Exception:
+        normalized['suggested_risk_reward'] = XAU_DEFAULT_RISK_REWARD
+
+    try:
+        normalized['suggested_stop_loss_pips'] = int(float(normalized.get('suggested_stop_loss_pips', XAU_FIXED_STOP_PIPS) or XAU_FIXED_STOP_PIPS))
+    except Exception:
+        normalized['suggested_stop_loss_pips'] = XAU_FIXED_STOP_PIPS
+
+    try:
+        normalized['suggested_take_profit_pips'] = int(float(normalized.get('suggested_take_profit_pips', XAU_FIXED_TP_PIPS) or XAU_FIXED_TP_PIPS))
+    except Exception:
+        normalized['suggested_take_profit_pips'] = XAU_FIXED_TP_PIPS
+
+    normalized['reasoning'] = str(normalized.get('reasoning', '')).strip()[:600]
+    risk_text = str(normalized.get('risk_assessment', 'medium')).lower().strip()
+    normalized['risk_assessment'] = risk_text if risk_text in ('low', 'medium', 'high') else 'medium'
+
+    return normalized
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s',
@@ -127,6 +200,9 @@ except Exception as e:
 trading_state = {
     'daily_trades': 0,
     'last_trade_date': None,
+    'daily_realized_pnl': 0.0,
+    'daily_cap_blocked': False,
+    'daily_cap_reason': None,
     'equity': 100000.0,
     'consecutive_losses': 0,
     'last_trade_outcome': None,
@@ -138,6 +214,32 @@ trading_state = {
     'last_executed_action': None,
     'last_executed_confidence': 0
 }
+
+
+def reset_daily_state_if_needed():
+    current_date = datetime.now().date()
+    if trading_state.get('last_trade_date') != current_date:
+        trading_state['daily_trades'] = 0
+        trading_state['daily_realized_pnl'] = 0.0
+        trading_state['daily_cap_blocked'] = False
+        trading_state['daily_cap_reason'] = None
+        trading_state['last_trade_date'] = current_date
+
+
+def get_daily_cap_reason() -> str | None:
+    daily_pnl = float(trading_state.get('daily_realized_pnl', 0.0) or 0.0)
+    if DAILY_PROFIT_CAP > 0 and daily_pnl >= DAILY_PROFIT_CAP:
+        return f"Daily profit cap reached ({daily_pnl:.2f} >= {DAILY_PROFIT_CAP:.2f})"
+    if DAILY_LOSS_CAP > 0 and daily_pnl <= -abs(DAILY_LOSS_CAP):
+        return f"Daily loss cap reached ({daily_pnl:.2f} <= {-abs(DAILY_LOSS_CAP):.2f})"
+    return None
+
+
+def refresh_daily_cap_state() -> str | None:
+    reason = get_daily_cap_reason()
+    trading_state['daily_cap_blocked'] = reason is not None
+    trading_state['daily_cap_reason'] = reason
+    return reason
 
 
 class RiskManager:
@@ -316,9 +418,33 @@ class MarketAnalyzer:
 
     @staticmethod
     def calculate_support_resistance(df, max_levels=3):
-        swing_highs, swing_lows = MarketAnalyzer._find_swing_points(df)
-        resistances = sorted({h for _, h in swing_highs}, reverse=True)[:max_levels]
-        supports = sorted({l for _, l in swing_lows})[:max_levels]
+        if df is None or df.empty:
+            return [], []
+
+        current_price = float(df['close'].iloc[-1])
+        recent_window = min(len(df), 80)
+        local_df = df.tail(recent_window).reset_index(drop=True)
+        swing_highs, swing_lows = MarketAnalyzer._find_swing_points(local_df)
+
+        resistance_candidates = sorted(
+            {float(h) for _, h in swing_highs if float(h) > current_price},
+            key=lambda level: level - current_price
+        )
+        support_candidates = sorted(
+            {float(l) for _, l in swing_lows if float(l) < current_price},
+            key=lambda level: current_price - level
+        )
+
+        # Fallback to recent local range boundaries if swing points are sparse.
+        local_high = float(local_df['high'].max())
+        local_low = float(local_df['low'].min())
+        if local_high > current_price and all(abs(local_high - x) > 1e-8 for x in resistance_candidates):
+            resistance_candidates.append(local_high)
+        if local_low < current_price and all(abs(local_low - x) > 1e-8 for x in support_candidates):
+            support_candidates.append(local_low)
+
+        resistances = resistance_candidates[:max_levels]
+        supports = support_candidates[:max_levels]
         return supports, resistances
 
     @staticmethod
@@ -569,12 +695,52 @@ class DeepSeekTrader:
         change_of_character = self.market_analyzer.detect_change_of_character(df)
         trade_style = self.market_analyzer.classify_trade_style(df, is_xau)
         current_price = float(latest['close'])
+        atr_value = float(latest.get('ATR', 0) or 0)
+
+        sr_cap_distance = max(
+            atr_value * XAU_SR_ANCHOR_MAX_ATR_MULTIPLIER,
+            XAU_SR_FALLBACK_MAX_DISTANCE_PIPS * XAU_PIP_SIZE if is_xau else current_price * 0.0012
+        )
 
         # Use nearest actionable S/R around current price, not far historical extremes.
         supports_below = [s for s in support_levels if s < current_price]
         resistances_above = [r for r in resistance_levels if r > current_price]
-        current_support = max(supports_below) if supports_below else (max(support_levels) if support_levels else None)
-        current_resistance = min(resistances_above) if resistances_above else (min(resistance_levels) if resistance_levels else None)
+        near_supports = [s for s in supports_below if (current_price - s) <= sr_cap_distance]
+        near_resistances = [r for r in resistances_above if (r - current_price) <= sr_cap_distance]
+
+        current_support = max(near_supports) if near_supports else None
+        current_resistance = min(near_resistances) if near_resistances else None
+
+        if current_support is None and supports_below:
+            logger.info(
+                f"Ignoring far support anchors for {symbol}: nearest={(current_price - max(supports_below)):.2f} "
+                f"> cap={sr_cap_distance:.2f}"
+            )
+        if current_resistance is None and resistances_above:
+            logger.info(
+                f"Ignoring far resistance anchors for {symbol}: nearest={(min(resistances_above) - current_price):.2f} "
+                f"> cap={sr_cap_distance:.2f}"
+            )
+
+        # If ATR-cap removed all anchors, use local recent range as practical fallback.
+        if current_support is None:
+            recent_support = float(df['low'].tail(30).min())
+            if recent_support < current_price:
+                current_support = recent_support
+                logger.info(
+                    f"Fallback support for {symbol} from last 30 bars: {current_support:.2f} "
+                    f"(distance={(current_price - current_support):.2f})"
+                )
+
+        if current_resistance is None:
+            recent_resistance = float(df['high'].tail(30).max())
+            if recent_resistance > current_price:
+                current_resistance = recent_resistance
+                logger.info(
+                    f"Fallback resistance for {symbol} from last 30 bars: {current_resistance:.2f} "
+                    f"(distance={(current_resistance - current_price):.2f})"
+                )
+
         support_distance = round(latest['close'] - current_support, 2) if current_support is not None else None
         resistance_distance = round(current_resistance - latest['close'], 2) if current_resistance is not None else None
 
@@ -599,6 +765,7 @@ class DeepSeekTrader:
             'current_resistance': current_resistance,
             'support_distance': support_distance,
             'resistance_distance': resistance_distance,
+            'sr_distance_cap': round(sr_cap_distance, 2),
             'indicators': {
                 'SMA_10': round(latest['SMA_10'], decimals),
                 'SMA_20': round(latest['SMA_20'], decimals),
@@ -715,13 +882,24 @@ Return this exact JSON structure (no markdown, no extra text):
 }}"""
 
         try:
-            response = client.chat.completions.create(
-                model=DEEPSEEK_MODEL,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.1,   # Low temp for consistent structured output
-                max_tokens=2000,   # INCREASED: DeepSeek-R1 needs space for reasoning + answer
-            )
+            request_kwargs = {
+                'model': DEEPSEEK_MODEL,
+                'messages': [{"role": "user", "content": prompt}],
+                'temperature': 0.1,
+                'max_tokens': 1200,
+                'response_format': {'type': 'json_object'}
+            }
+
+            try:
+                response = client.chat.completions.create(**request_kwargs)
+            except Exception as rf_err:
+                logger.warning(f"Structured response_format unsupported or failed: {rf_err}; retrying without it")
+                request_kwargs.pop('response_format', None)
+                response = client.chat.completions.create(**request_kwargs)
+
             logger.info(f"Finish reason: {response.choices[0].finish_reason}")
+            if str(response.choices[0].finish_reason).lower() == 'length':
+                logger.warning("Model response hit token limit; JSON may be truncated")
 
             if not response.choices:
                 logger.error("No choices in response")
@@ -730,48 +908,29 @@ Return this exact JSON structure (no markdown, no extra text):
             choice = response.choices[0]
             message = choice.message
 
-            # Try to get response from content first, then reasoning
-            raw = message.content if message.content else ""
-
-            # If content is empty but reasoning exists, try to extract JSON from reasoning
-            if not raw.strip() and hasattr(message, 'reasoning') and message.reasoning:
-                logger.info("Content is empty, trying reasoning field...")
-                raw = message.reasoning
-
-            if not raw:
+            content_raw = message.content if message.content else ""
+            reasoning_raw = message.reasoning if hasattr(message, 'reasoning') and message.reasoning else ""
+            if not content_raw and not reasoning_raw:
                 logger.error("Both content and reasoning are empty")
                 return None
 
-            raw = raw.strip()
-            safe_preview = str(raw[:300]).encode('ascii', errors='replace').decode('ascii')
-            logger.info(f"Response length: {len(raw)} chars, first 300: {safe_preview}")
+            preview_source = content_raw if content_raw else reasoning_raw
+            safe_preview = str(preview_source[:300]).encode('ascii', errors='replace').decode('ascii')
+            logger.info(f"Response length: {len(preview_source)} chars, first 300: {safe_preview}")
 
-            # Strip markdown fences if the model added them
-            if raw.startswith("```"):
-                raw = raw.split("```")[1]
-                if raw.startswith("json"):
-                    raw = raw[4:]
-            raw = raw.strip()
+            decision = extract_first_json_object(content_raw)
+            if decision is None and reasoning_raw:
+                logger.info("No JSON in content; trying reasoning field")
+                decision = extract_first_json_object(reasoning_raw)
+            if decision is None:
+                logger.error("No valid JSON object found in model response")
+                return None
 
-            decision = None
-            try:
-                decision = json.loads(raw)
-            except json.JSONDecodeError:
-                match = re.search(r"\{.*\}", raw, re.DOTALL)
-                if match:
-                    logger.info("Attempting to parse JSON from extracted object")
-                    decision = json.loads(match.group(0))
-                else:
-                    raise
-
-            # Validate required fields
-            required = {"action", "confidence", "reasoning", "risk_assessment", "suggested_risk_reward", "suggested_stop_loss_pips", "suggested_take_profit_pips"}
-            if not required.issubset(decision.keys()):
+            decision = normalize_ai_decision(decision)
+            if decision is None:
                 logger.warning(f"AI response missing fields: {decision}")
                 return None
 
-            # Normalise action to uppercase
-            decision["action"] = decision["action"].upper()
             if decision["action"] == "SCALP":
                 structure = analysis.get('structure', 'neutral')
                 trend = analysis.get('trend', 'DOWN')
@@ -805,8 +964,7 @@ Return this exact JSON structure (no markdown, no extra text):
             return decision
 
         except json.JSONDecodeError as e:
-            safe_raw = str(raw).encode('ascii', errors='replace').decode('ascii')
-            logger.error(f"Failed to parse AI JSON response: {e} | raw: {safe_raw[:1200]}")
+            logger.error(f"Failed to parse AI JSON response: {e}")
             return None
         except Exception as e:
             logger.error(f"AI call failed: {e}")
@@ -1355,6 +1513,10 @@ Return this exact JSON structure (no markdown, no extra text):
         forced = False
         is_scalp_profile = decision.get('execution_profile') == 'SCALP'
 
+        cap_reason = refresh_daily_cap_state()
+        if cap_reason and not FORCE_TRADES:
+            return {"action": "HOLD", "reason": cap_reason}
+
         # Respect daily limit unless forcing trades
         if trading_state['daily_trades'] >= MAX_DAILY_TRADES and not FORCE_TRADES:
             return {"action": "HOLD", "reason": "Daily trade limit reached"}
@@ -1541,16 +1703,32 @@ Return this exact JSON structure (no markdown, no extra text):
 
             # Place stop beyond nearby S/R with a small buffer when possible.
             sr_buffer = max(4 * pip_size, float(atr) * 0.08)
+            sr_stop_cap = max(
+                float(atr) * (2.2 if is_scalp_profile else LOGIC_SR_STOP_MAX_ATR_MULTIPLIER),
+                (35 if is_scalp_profile else LOGIC_SR_STOP_MAX_DISTANCE_PIPS) * pip_size
+            )
             if action == 'BUY' and isinstance(current_support, (int, float)) and current_support < current_price:
                 support_stop_distance = current_price - (float(current_support) - sr_buffer)
                 if support_stop_distance > stop_distance:
-                    stop_distance = support_stop_distance
-                    logger.info(f"BUY stop widened to sit below support by buffer: {stop_distance / pip_size:.1f} pips")
+                    if support_stop_distance <= sr_stop_cap:
+                        stop_distance = support_stop_distance
+                        logger.info(f"BUY stop widened to sit below support by buffer: {stop_distance / pip_size:.1f} pips")
+                    else:
+                        logger.warning(
+                            f"Skipping far BUY support anchor ({support_stop_distance / pip_size:.1f} pips) "
+                            f"> cap ({sr_stop_cap / pip_size:.1f} pips)"
+                        )
             if action == 'SELL' and isinstance(current_resistance, (int, float)) and current_resistance > current_price:
                 resistance_stop_distance = (float(current_resistance) + sr_buffer) - current_price
                 if resistance_stop_distance > stop_distance:
-                    stop_distance = resistance_stop_distance
-                    logger.info(f"SELL stop widened to sit above resistance by buffer: {stop_distance / pip_size:.1f} pips")
+                    if resistance_stop_distance <= sr_stop_cap:
+                        stop_distance = resistance_stop_distance
+                        logger.info(f"SELL stop widened to sit above resistance by buffer: {stop_distance / pip_size:.1f} pips")
+                    else:
+                        logger.warning(
+                            f"Skipping far SELL resistance anchor ({resistance_stop_distance / pip_size:.1f} pips) "
+                            f"> cap ({sr_stop_cap / pip_size:.1f} pips)"
+                        )
 
             # Hard cap stop distance by trade style so SL cannot become unreasonably wide.
             max_stop_pips = RANGE_MAX_STOP_PIPS
@@ -1817,6 +1995,9 @@ trader = DeepSeekTrader()
 
 @app.route('/api/health', methods=['GET'])
 def health_check():
+    reset_daily_state_if_needed()
+    refresh_daily_cap_state()
+
     ai_status = "unavailable"
     if client:
         try:
@@ -1838,6 +2019,11 @@ def health_check():
         "max_force_volume": MAX_FORCE_VOLUME,
         "daily_trades": trading_state['daily_trades'],
         "max_daily_trades": MAX_DAILY_TRADES,
+        "daily_realized_pnl": round(float(trading_state.get('daily_realized_pnl', 0.0) or 0.0), 2),
+        "daily_profit_cap": DAILY_PROFIT_CAP,
+        "daily_loss_cap": DAILY_LOSS_CAP,
+        "daily_cap_blocked": bool(trading_state.get('daily_cap_blocked')),
+        "daily_cap_reason": trading_state.get('daily_cap_reason'),
         "min_confidence": MIN_CONFIDENCE
     })
 
@@ -1861,10 +2047,8 @@ def analyze_market():
             logger.info(f"Last bar (should be newest): {prices[-1]}")
             logger.info(f"Last bar close: {prices[-1][3]}")
 
-        current_date = datetime.now().date()
-        if trading_state['last_trade_date'] != current_date:
-            trading_state['daily_trades'] = 0
-            trading_state['last_trade_date'] = current_date
+        reset_daily_state_if_needed()
+        refresh_daily_cap_state()
 
         if not prices or len(prices) < 50:
             logger.warning(f"Insufficient price data: {len(prices)} bars")
@@ -1977,8 +2161,10 @@ def analyze_market():
 @app.route('/api/trade_result', methods=['POST'])
 def trade_result():
     try:
-        data = request.json
-        outcome = data.get('outcome')
+        reset_daily_state_if_needed()
+        data = request.json or {}
+        report_type = str(data.get('result', 'unknown')).lower()
+        outcome = str(data.get('outcome', '')).lower()
         pattern = data.get('pattern')
 
         if outcome in ('loss', 'win'):
@@ -2002,10 +2188,38 @@ def trade_result():
         if structure and outcome in ('loss', 'win'):
             update_chart_style_weight(structure, outcome)
 
-        logger.info(f"Trade result received: {data} | consecutive_losses={trading_state['consecutive_losses']} | pattern_weight={pattern_scores.get(pattern, 0) if pattern else 'N/A'} | chart_style_scores={chart_style_scores}")
+        pnl = data.get('pnl')
+        pnl_value = None
+        try:
+            pnl_value = float(pnl)
+        except (TypeError, ValueError):
+            pnl_value = None
+
+        if report_type == 'close' and pnl_value is not None:
+            trading_state['daily_realized_pnl'] = float(trading_state.get('daily_realized_pnl', 0.0) or 0.0) + pnl_value
+
+        cap_reason = refresh_daily_cap_state()
+
+        hold_seconds = data.get('hold_seconds')
+        close_price = data.get('close_price')
+        logger.info(
+            f"Trade result received: type={report_type} outcome={outcome} pnl={pnl_value if pnl_value is not None else pnl} hold={hold_seconds}s close={close_price} "
+            f"| daily_realized_pnl={trading_state.get('daily_realized_pnl', 0.0):.2f} "
+            f"| daily_cap_reason={cap_reason} "
+            f"| consecutive_losses={trading_state['consecutive_losses']} "
+            f"| pattern_weight={pattern_scores.get(pattern, 0) if pattern else 'N/A'} "
+            f"| chart_style_scores={chart_style_scores}"
+        )
         return jsonify({
             "status": "received",
+            "report_type": report_type,
+            "accepted_outcome": outcome in ('loss', 'win', 'breakeven'),
             "consecutive_losses": trading_state['consecutive_losses'],
+            "daily_realized_pnl": round(float(trading_state.get('daily_realized_pnl', 0.0) or 0.0), 2),
+            "daily_profit_cap": DAILY_PROFIT_CAP,
+            "daily_loss_cap": DAILY_LOSS_CAP,
+            "daily_cap_blocked": bool(trading_state.get('daily_cap_blocked')),
+            "daily_cap_reason": trading_state.get('daily_cap_reason'),
             "pattern": pattern,
             "pattern_weight": pattern_scores.get(pattern, 0),
             "chart_style_scores": chart_style_scores
