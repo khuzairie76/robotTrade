@@ -17,8 +17,8 @@
 input string   ServerURL        = "http://127.0.0.1:5000";  // DeepSeek Server URL
 input string   TradeSymbol      = "";                       // Leave empty to use chart symbol
 input ENUM_TIMEFRAMES TradeTimeframe = PERIOD_H1;            // Trading Timeframe
-input double   RiskPercent      = 0.5;                       // Risk per trade (%)
-input int      MaxDailyTrades   = 500;                       // Max daily trades
+input double   RiskPercent      = 0.3;                       // Risk per trade (%)
+input int      MaxDailyTrades   = 20;                       // Max daily trades
 input int      MagicNumber      = 2024002;                   // EA Magic Number
 input int      MaxBars          = 100;                       // Bars for analysis
 input int      ServerTimeout    = 5000;                      // Server timeout (ms)
@@ -31,6 +31,8 @@ input double   MaxXauStopPips   = 60.0;                      // Hard max stop di
 input double   MaxXauTakeProfitPips = 120.0;                 // Hard max TP distance for XAU (pips)
 input double   MaxXauEntryGapPips = 35.0;                    // Max pending entry gap from market for XAU (pips)
 input int      PendingOrderMaxMinutes = 45;                  // Auto-cancel untouched pending orders after N minutes
+input double   MaxDailyLossPnl  = 150.0;                    // Stop new trades when daily PnL <= -value
+input double   MaxDailyProfitPnl = 3000.0;                   // Stop new trades when daily PnL >= value
 
 CTrade trade;
 CPositionInfo positionInfo;
@@ -39,10 +41,40 @@ COrderInfo orderInfo;
 datetime lastCheck     = 0;
 int      dailyTrades   = 0;
 double   currentEquity = 0;
+double   dayStartEquity = 0;
+double   dailyPnl = 0;
+bool     dailyPnlBlockedLogged = false;
 
 char   g_resultData[];
 string g_responseHeaders;
 string g_tradeSymbol = "";
+
+bool IsDailyPnlBlocked(bool logIfBlocked = true)
+{
+    if(MaxDailyLossPnl > 0.0 && dailyPnl <= -MaxDailyLossPnl)
+    {
+        if(logIfBlocked && !dailyPnlBlockedLogged)
+        {
+            Print("Daily PnL loss limit reached: ", DoubleToString(dailyPnl, 2),
+                  " <= -", DoubleToString(MaxDailyLossPnl, 2), " | Trading paused for today");
+            dailyPnlBlockedLogged = true;
+        }
+        return true;
+    }
+
+    if(MaxDailyProfitPnl > 0.0 && dailyPnl >= MaxDailyProfitPnl)
+    {
+        if(logIfBlocked && !dailyPnlBlockedLogged)
+        {
+            Print("Daily PnL profit target reached: ", DoubleToString(dailyPnl, 2),
+                  " >= ", DoubleToString(MaxDailyProfitPnl, 2), " | Trading paused for today");
+            dailyPnlBlockedLogged = true;
+        }
+        return true;
+    }
+
+    return false;
+}
 
 //+------------------------------------------------------------------+
 string ResolveTradeSymbol()
@@ -71,6 +103,9 @@ int OnInit()
 {
     g_tradeSymbol = ResolveTradeSymbol();
     SymbolSelect(g_tradeSymbol, true);
+    currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+    dayStartEquity = currentEquity;
+    dailyPnl = 0.0;
 
     EventSetTimer(60);
     trade.SetExpertMagicNumber(MagicNumber);
@@ -82,6 +117,8 @@ int OnInit()
     Print("Risk/trade: ", DoubleToString(RiskPercent, 1), "%");
     Print("Server: ", ServerURL);
     Print("Check every: ", CheckInterval, " seconds");
+    Print("Daily PnL caps: loss=$", DoubleToString(MaxDailyLossPnl, 2),
+          " profit=$", DoubleToString(MaxDailyProfitPnl, 2));
         Print("MTF hierarchy: Dad=", EnumToString(DadTimeframe),
             " Mother=", EnumToString(MotherTimeframe),
             " Baby=", EnumToString(BabyTimeframe),
@@ -105,6 +142,9 @@ void OnTick()
     if(!IsTradingAllowed())
         return;
 
+    currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+    dailyPnl = currentEquity - dayStartEquity;
+
     MqlDateTime dt;
     TimeCurrent(dt);
     static int lastDay = -1;
@@ -112,8 +152,14 @@ void OnTick()
     {
         dailyTrades = 0;
         lastDay = dt.day;
+        dayStartEquity = currentEquity;
+        dailyPnl = 0.0;
+        dailyPnlBlockedLogged = false;
         Print("New day - daily trade counter reset");
     }
+
+    if(IsDailyPnlBlocked())
+        return;
 
     // Clean up stale pending entries so the EA can request fresh setups.
     DeleteStalePendingOrders();
@@ -155,6 +201,12 @@ bool HasOpenPosition()
     return false;
 }
 
+bool IsEntryLimitOrder(ENUM_ORDER_TYPE orderType)
+{
+    return (orderType == ORDER_TYPE_BUY_LIMIT ||
+            orderType == ORDER_TYPE_SELL_LIMIT);
+}
+
 bool HasPendingOrder()
 {
     for(int i = OrdersTotal() - 1; i >= 0; i--)
@@ -162,7 +214,8 @@ bool HasPendingOrder()
         if(orderInfo.SelectByIndex(i))
         {
             if(orderInfo.Symbol() == g_tradeSymbol &&
-               orderInfo.Magic() == MagicNumber)
+               orderInfo.Magic() == MagicNumber &&
+               IsEntryLimitOrder(orderInfo.OrderType()))
                 return true;
         }
     }
@@ -177,7 +230,8 @@ bool DeletePendingOrders()
         if(orderInfo.SelectByIndex(i))
         {
             if(orderInfo.Symbol() == g_tradeSymbol &&
-               orderInfo.Magic() == MagicNumber)
+               orderInfo.Magic() == MagicNumber &&
+               IsEntryLimitOrder(orderInfo.OrderType()))
             {
                 ulong ticket = orderInfo.Ticket();
                 if(trade.OrderDelete(ticket))
@@ -211,7 +265,8 @@ bool DeleteStalePendingOrders()
         if(orderInfo.SelectByIndex(i))
         {
             if(orderInfo.Symbol() == g_tradeSymbol &&
-               orderInfo.Magic() == MagicNumber)
+               orderInfo.Magic() == MagicNumber &&
+               IsEntryLimitOrder(orderInfo.OrderType()))
             {
                 datetime setupTime = orderInfo.TimeSetup();
                 int ageSec = (int)(now - setupTime);
@@ -598,6 +653,12 @@ void ProcessServerResponse(string response)
 //+------------------------------------------------------------------+
 void ExecuteTrade(string tradeOrderStr)
 {
+    if(IsDailyPnlBlocked())
+    {
+        Print("Trade blocked by daily PnL guardrail.");
+        return;
+    }
+
     string action      = GetJSONValue(tradeOrderStr, "action");
     double volume      = StringToDouble(GetJSONValue(tradeOrderStr, "volume"));
     double stopLoss    = StringToDouble(GetJSONValue(tradeOrderStr, "stop_loss"));
@@ -657,11 +718,16 @@ void ExecuteTrade(string tradeOrderStr)
         Print("SCALP profile override: forcing MARKET execution instead of LIMIT.");
     }
 
-    bool pendingExists = HasPendingOrder();
-    bool usePending = (entry_mode == "LIMIT" && entryPrice > 0 && !pendingExists);
-
-    if(entry_mode == "LIMIT" && pendingExists)
-        Print("Pending limit already exists; using interim market entry while waiting for limit tap.");
+    bool usePending = (entry_mode == "LIMIT" && entryPrice > 0);
+    if(usePending && HasPendingOrder())
+    {
+        Print("Existing pending limit found; replacing it with latest AI entry.");
+        if(!DeletePendingOrders())
+        {
+            Print("Failed to replace existing pending limit; skipping this entry signal.");
+            return;
+        }
+    }
 
     double refPrice = 0.0;
     if(usePending)
@@ -821,7 +887,12 @@ void SendTradeResult(double volume, string action,
 //+------------------------------------------------------------------+
 void OnTimer()
 {
+    currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+    dailyPnl = currentEquity - dayStartEquity;
+
     Print("Status - Daily trades: ", dailyTrades, "/", MaxDailyTrades,
-          " | Equity: $", DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2),
+          " | Equity: $", DoubleToString(currentEquity, 2),
+          " | Daily PnL: $", DoubleToString(dailyPnl, 2),
+          " | PnL Caps(L/P): $", DoubleToString(MaxDailyLossPnl, 2), "/$", DoubleToString(MaxDailyProfitPnl, 2),
           " | Open positions: ", PositionsTotal());
 }

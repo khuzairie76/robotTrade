@@ -1169,3 +1169,72 @@ The stochastic oscillator has K at 0.0 and D at 33.33, which means it's oversold
 2026-06-28 22:20:15,115 - INFO - Chart style weight updated: bullish -> 0.9 (outcome=win)
 2026-06-28 22:20:15,115 - INFO - Chart style weight updated: uptrend -> 0.9 (outcome=win)
 2026-06-28 22:20:15,115 - INFO - Trade result received: {'change_of_character': 'bullish', 'outcome': 'win', 'pattern': 'Bullish Engulfing', 'pnl': 10, 'result': 'test', 'structure': 'uptrend', 'trade_style': 'swing'} | consecutive_losses=0 | pattern_weight=0.9 | chart_style_scores={'swing': 0.9, 'bullish': 0.9, 'uptrend': 0.9}
+2026-07-06 14:26:34,483 - INFO - Ollama native API mode enabled | Model: gemma3:12b | URL: https://ollama.com/api | timeout=35.0s
+2026-07-06 14:26:34,484 - INFO - DeepSeek client initialized | Model: gemma3:12b | URL: https://ollama.com/api | timeout=35.0s | retries=0
+2026-07-06 14:26:34,487 - INFO - Starting Trading Server on port 5000
+2026-07-06 14:26:34,487 - INFO - AI Model: gemma3:12b via https://ollama.com/api
+2026-07-06 14:26:34,487 - INFO - Min confidence threshold: 70%
+2026-07-06 14:26:34,487 - INFO - Daily caps | loss: 150.0 | profit: 300.0 (0 disables each cap)
+2026-07-06 14:26:34,498 - INFO - [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://192.168.0.194:5000
+2026-07-06 14:26:34,498 - INFO - [33mPress CTRL+C to quit[0m
+2026-07-06 14:26:48,450 - INFO - HTTP Request: POST https://ollama.com/api/chat "HTTP/1.1 401 Unauthorized"
+2026-07-06 14:26:48,451 - INFO - 127.0.0.1 - - [06/Jul/2026 14:26:48] "GET /api/health HTTP/1.1" 200 -
+2026-07-06 14:26:48,797 - INFO - Raw prices received: 100 bars
+2026-07-06 14:26:48,798 - INFO - First bar (should be oldest): [4100, 4102.2, 4097.9, 4100]
+2026-07-06 14:26:48,798 - INFO - Last bar (should be newest): [4169.3, 4171.5, 4167.2, 4168.9]
+2026-07-06 14:26:48,798 - INFO - Last bar close: 4168.9
+2026-07-06 14:26:48,845 - INFO - Analysis for XAUUSD @ 4168.9 | RSI: 93.07 | MACD: 4.75 | Trend: UP
+2026-07-06 14:26:48,845 - INFO - Falling back to rule-based signal
+2026-07-06 14:26:48,846 - INFO - Default signal scores - BUY: 3 | SELL: 3 | volume_ratio: 0
+2026-07-06 14:26:48,846 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-07-06 14:26:48,846 - INFO - 127.0.0.1 - - [06/Jul/2026 14:26:48] "POST /api/analyze HTTP/1.1" 200 -
+2026-07-06 14:27:24,380 - INFO - Raw prices received: 100 bars
+2026-07-06 14:27:24,380 - INFO - First bar (should be oldest): [4021.06, 4025.26, 4012.02, 4013.41]
+2026-07-06 14:27:24,381 - INFO - Last bar (should be newest): [4148.05, 4155.24, 4145.77, 4154.92]
+2026-07-06 14:27:24,381 - INFO - Last bar close: 4154.92
+2026-07-06 14:27:24,435 - INFO - Analysis for XAUUSD @ 4154.92 | RSI: 38.13 | MACD: 6.47 | Trend: DOWN
+2026-07-06 14:27:24,623 - INFO - MTF context: higher_bias=SELL breakout={'up': False, 'down': False} range={'buy': True, 'sell': False}
+2026-07-06 14:27:24,624 - INFO - Falling back to rule-based signal
+2026-07-06 14:27:24,624 - INFO - Default signal scores - BUY: 1 | SELL: 4 | volume_ratio: 0.53
+2026-07-06 14:27:24,624 - INFO - Decision updated by stability filter: SELL->HOLD | conf 60->30 | reason=Waiting confirmation 1/2 for SELL
+2026-07-06 14:27:24,624 - INFO - Final order for XAUUSD: HOLD | Confidence: 30%
+2026-07-06 14:27:24,625 - INFO - 127.0.0.1 - - [06/Jul/2026 14:27:24] "POST /api/analyze HTTP/1.1" 200 -
+2026-07-06 14:27:37,707 - INFO - HTTP Request: POST https://ollama.com/api/chat "HTTP/1.1 401 Unauthorized"
+2026-07-06 14:27:37,707 - INFO - 127.0.0.1 - - [06/Jul/2026 14:27:37] "GET /api/health HTTP/1.1" 200 -
+2026-07-06 14:27:37,744 - INFO - Raw prices received: 100 bars
+2026-07-06 14:27:37,745 - INFO - First bar (should be oldest): [4021.06, 4025.26, 4012.02, 4013.41]
+2026-07-06 14:27:37,745 - INFO - Last bar (should be newest): [4148.05, 4156.1, 4145.77, 4156.01]
+2026-07-06 14:27:37,745 - INFO - Last bar close: 4156.01
+2026-07-06 14:27:37,825 - INFO - Analysis for XAUUSD @ 4156.01 | RSI: 38.74 | MACD: 6.55 | Trend: DOWN
+2026-07-06 14:27:38,036 - INFO - MTF context: higher_bias=SELL breakout={'up': False, 'down': False} range={'buy': True, 'sell': False}
+2026-07-06 14:27:38,036 - INFO - Falling back to rule-based signal
+2026-07-06 14:27:38,036 - INFO - Default signal scores - BUY: 1 | SELL: 4 | volume_ratio: 0.54
+2026-07-06 14:27:38,036 - INFO - Final order for XAUUSD: HOLD | Confidence: 60%
+2026-07-06 14:27:38,037 - INFO - 127.0.0.1 - - [06/Jul/2026 14:27:38] "POST /api/analyze HTTP/1.1" 200 -
+2026-07-06 14:30:08,756 - INFO - HTTP Request: POST https://ollama.com/api/chat "HTTP/1.1 401 Unauthorized"
+2026-07-06 14:30:08,757 - INFO - 127.0.0.1 - - [06/Jul/2026 14:30:08] "GET /api/health HTTP/1.1" 200 -
+2026-07-06 14:30:08,760 - INFO - Raw prices received: 100 bars
+2026-07-06 14:30:08,760 - INFO - First bar (should be oldest): [4021.06, 4025.26, 4012.02, 4013.41]
+2026-07-06 14:30:08,760 - INFO - Last bar (should be newest): [4148.05, 4156.69, 4145.77, 4156.54]
+2026-07-06 14:30:08,760 - INFO - Last bar close: 4156.54
+2026-07-06 14:30:08,798 - INFO - Analysis for XAUUSD @ 4156.54 | RSI: 39.03 | MACD: 6.59 | Trend: DOWN
+2026-07-06 14:30:08,950 - INFO - MTF context: higher_bias=SELL breakout={'up': False, 'down': False} range={'buy': True, 'sell': False}
+2026-07-06 14:30:08,950 - INFO - Falling back to rule-based signal
+2026-07-06 14:30:08,950 - INFO - Default signal scores - BUY: 1 | SELL: 4 | volume_ratio: 0.58
+2026-07-06 14:30:08,950 - INFO - Final order for XAUUSD: HOLD | Confidence: 60%
+2026-07-06 14:30:08,951 - INFO - 127.0.0.1 - - [06/Jul/2026 14:30:08] "POST /api/analyze HTTP/1.1" 200 -
+2026-07-06 14:31:41,457 - INFO - HTTP Request: POST https://ollama.com/api/chat "HTTP/1.1 401 Unauthorized"
+2026-07-06 14:31:41,458 - INFO - 127.0.0.1 - - [06/Jul/2026 14:31:41] "GET /api/health HTTP/1.1" 200 -
+2026-07-06 14:31:41,461 - INFO - Raw prices received: 100 bars
+2026-07-06 14:31:41,461 - INFO - First bar (should be oldest): [4021.06, 4025.26, 4012.02, 4013.41]
+2026-07-06 14:31:41,461 - INFO - Last bar (should be newest): [4148.05, 4158.06, 4145.77, 4156.95]
+2026-07-06 14:31:41,461 - INFO - Last bar close: 4156.95
+2026-07-06 14:31:41,502 - INFO - Analysis for XAUUSD @ 4156.95 | RSI: 39.26 | MACD: 6.63 | Trend: DOWN
+2026-07-06 14:31:41,653 - INFO - MTF context: higher_bias=SELL breakout={'up': False, 'down': False} range={'buy': True, 'sell': False}
+2026-07-06 14:31:41,653 - INFO - Falling back to rule-based signal
+2026-07-06 14:31:41,653 - INFO - Default signal scores - BUY: 1 | SELL: 4 | volume_ratio: 0.62
+2026-07-06 14:31:41,653 - INFO - Final order for XAUUSD: HOLD | Confidence: 60%
+2026-07-06 14:31:41,654 - INFO - 127.0.0.1 - - [06/Jul/2026 14:31:41] "POST /api/analyze HTTP/1.1" 200 -

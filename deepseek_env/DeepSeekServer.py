@@ -8,6 +8,7 @@ import os
 import json
 import logging
 import re
+import time
 from datetime import datetime
 from flask import Flask, request, jsonify
 import numpy as np
@@ -20,10 +21,12 @@ load_dotenv()
 # Configuration
 DEEPSEEK_API_KEY = os.getenv('DEEPSEEK_API_KEY', 'your-api-key-here')
 DEEPSEEK_BASE_URL = os.getenv('DEEPSEEK_BASE_URL', 'http://localhost:11434/v1')
-RISK_PER_TRADE = 0.005
-MAX_DAILY_TRADES = 9999
+RISK_PER_TRADE = 0.003
+MAX_DAILY_TRADES = 20
 SERVER_PORT = 5000
-MIN_CONFIDENCE = 0  # Set to 0 for testing, 60 for live trading
+MIN_CONFIDENCE = 70  # Set to 0 for testing, 60 for live trading
+MAX_DAILY_LOSS = float(os.getenv('MAX_DAILY_LOSS', '150'))
+MAX_DAILY_PROFIT = float(os.getenv('MAX_DAILY_PROFIT', '300'))
 
 # XAU-specific sizing: XAUUSD uses 0.1 pip steps for risk distance.
 XAU_PIP_SIZE = 0.1
@@ -66,16 +69,15 @@ FAST_TRACK_FLIP_CONFIDENCE = 85
 
 # Model name - change to your Ollama model e.g. "deepseek-r1:7b" or "deepseek-coder"
 DEEPSEEK_MODEL = os.getenv('DEEPSEEK_MODEL', 'deepseek-r1:7b')
+AI_REQUEST_TIMEOUT_SEC = float(os.getenv('AI_REQUEST_TIMEOUT_SEC', '55'))
+AI_MAX_TOKENS = int(os.getenv('AI_MAX_TOKENS', '420'))
+AI_MAX_RETRIES = int(os.getenv('AI_MAX_RETRIES', '0'))
+# Keep decision responses short enough for local inference latency.
+AI_DECISION_MAX_TOKENS = int(os.getenv('AI_DECISION_MAX_TOKENS', '320'))
 # Force trading is disabled for live auto trading.
 FORCE_TRADES = False
 # Maximum lots when forcing trades (safety cap)
 MAX_FORCE_VOLUME = float(os.getenv('MAX_FORCE_VOLUME', '1.0'))
-# Martingale trade sizing when enabled after consecutive losses.
-MARTINGALE_ENABLED = True
-MARTINGALE_MULTIPLIER = 1.5
-MARTINGALE_MAX_LEVEL = 3
-MARTINGALE_MAX_VOLUME = float(os.getenv('MARTINGALE_MAX_VOLUME', '1.0'))
-
 # Pattern-based weighting model for historical trade outcomes
 pattern_scores = {}
 chart_style_scores = {}
@@ -118,8 +120,15 @@ app = Flask(__name__)
 
 # Initialize DeepSeek/Ollama client
 try:
-    client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
-    logger.info(f"DeepSeek client initialized | Model: {DEEPSEEK_MODEL} | URL: {DEEPSEEK_BASE_URL}")
+    client = OpenAI(
+        api_key=DEEPSEEK_API_KEY,
+        base_url=DEEPSEEK_BASE_URL,
+        max_retries=AI_MAX_RETRIES,
+    )
+    logger.info(
+        f"DeepSeek client initialized | Model: {DEEPSEEK_MODEL} | URL: {DEEPSEEK_BASE_URL} "
+        f"| timeout={AI_REQUEST_TIMEOUT_SEC}s | retries={AI_MAX_RETRIES}"
+    )
 except Exception as e:
     logger.warning(f"DeepSeek not available: {e}")
     client = None
@@ -127,7 +136,12 @@ except Exception as e:
 trading_state = {
     'daily_trades': 0,
     'last_trade_date': None,
-    'equity': 100000.0,
+    'equity': 0.0,
+    'day_start_equity': None,
+    'daily_equity_pnl': 0.0,
+    'daily_realized_pnl': 0.0,
+    'daily_cap_blocked': False,
+    'daily_cap_reason': None,
     'consecutive_losses': 0,
     'last_trade_outcome': None,
     'last_trade_order': None,
@@ -138,6 +152,70 @@ trading_state = {
     'last_executed_action': None,
     'last_executed_confidence': 0
 }
+
+
+def _as_float(value, default=0.0):
+    try:
+        return float(value)
+    except Exception:
+        return float(default)
+
+
+def reset_daily_state_if_needed(current_equity=None):
+    current_date = datetime.now().date()
+    incoming_equity = _as_float(current_equity, 0.0)
+    existing_start = _as_float(trading_state.get('day_start_equity'), 0.0)
+
+    if trading_state.get('last_trade_date') == current_date:
+        # Backfill same-day anchor when the first reliable equity arrives after startup.
+        if incoming_equity > 0 and existing_start <= 0:
+            trading_state['day_start_equity'] = incoming_equity
+            trading_state['daily_equity_pnl'] = 0.0
+        return
+
+    state_equity = _as_float(trading_state.get('equity'), 0.0)
+    if incoming_equity > 0:
+        start_equity = incoming_equity
+    elif state_equity > 0:
+        start_equity = state_equity
+    elif existing_start > 0:
+        start_equity = existing_start
+    else:
+        start_equity = 0.0
+
+    trading_state['daily_trades'] = 0
+    trading_state['day_start_equity'] = start_equity
+    trading_state['daily_equity_pnl'] = 0.0
+    trading_state['daily_realized_pnl'] = 0.0
+    trading_state['daily_cap_blocked'] = False
+    trading_state['daily_cap_reason'] = None
+    trading_state['last_trade_date'] = current_date
+
+
+def update_daily_equity_pnl(current_equity):
+    equity = _as_float(current_equity, trading_state.get('equity', 0.0))
+    start_equity = _as_float(trading_state.get('day_start_equity', equity), equity)
+    trading_state['daily_equity_pnl'] = round(equity - start_equity, 2)
+
+
+def evaluate_daily_cap_status():
+    daily_pnl = _as_float(trading_state.get('daily_equity_pnl', 0.0), 0.0)
+    reason = None
+
+    if MAX_DAILY_LOSS > 0 and daily_pnl <= -MAX_DAILY_LOSS:
+        reason = (
+            f"Daily loss cap reached: PnL={daily_pnl:.2f}, "
+            f"cap=-{MAX_DAILY_LOSS:.2f}"
+        )
+    elif MAX_DAILY_PROFIT > 0 and daily_pnl >= MAX_DAILY_PROFIT:
+        reason = (
+            f"Daily profit cap reached: PnL={daily_pnl:.2f}, "
+            f"cap={MAX_DAILY_PROFIT:.2f}"
+        )
+
+    trading_state['daily_cap_blocked'] = bool(reason)
+    trading_state['daily_cap_reason'] = reason
+    return reason
 
 
 class RiskManager:
@@ -174,14 +252,6 @@ class RiskManager:
         if symbol.endswith('JPY') or symbol.endswith('JPYUSD') or symbol.endswith('USDJPY'):
             return 0.01
         return 0.0001
-
-    @staticmethod
-    def apply_martingale_multiplier(position_size: float) -> float:
-        if not MARTINGALE_ENABLED or trading_state.get('consecutive_losses', 0) == 0:
-            return position_size
-        level = min(trading_state['consecutive_losses'], MARTINGALE_MAX_LEVEL)
-        adjusted = round(position_size * (MARTINGALE_MULTIPLIER ** level), 2)
-        return min(adjusted, MARTINGALE_MAX_VOLUME)
 
     @staticmethod
     def calculate_stop_loss(current_price, atr, direction, is_xau=False):
@@ -633,95 +703,78 @@ class DeepSeekTrader:
             return None
 
         ind = analysis['indicators']
-        mtf_prompt = ""
-        if mtf_context:
-            mtf_prompt = f"""
 
-    Multi-timeframe hierarchy (Dad/Mother/Baby/Trigger):
-    Dad (D1): {mtf_context.get('dad')}
-    Mother (H4): {mtf_context.get('mother')}
-    Baby (H1): {mtf_context.get('baby')}
-    Trigger (M15): {mtf_context.get('trigger')}
-    Higher-timeframe bias: {mtf_context.get('higher_bias')}
-    Breakout status: {mtf_context.get('breakout')}
-    Range setup: {mtf_context.get('range_setup')}
-    """
+        def _build_prompt(compact: bool = False) -> str:
+            mtf_line = ""
+            if mtf_context:
+                mtf_line = (
+                    f" mtf_bias={mtf_context.get('higher_bias')}"
+                    f" breakout={mtf_context.get('breakout')}"
+                    f" range={mtf_context.get('range_setup')}"
+                )
 
-        prompt = f"""You are a professional XAUUSD trading analyst.
-Analyze the following market data and return ONLY a valid JSON object with no additional text.
+            if compact:
+                return (
+                    "Return ONLY one line in this exact format (no extra text): "
+                    "ACTION|CONFIDENCE|SL_PIPS|TP_PIPS|RR|RISK|REASON. "
+                    "ACTION must be BUY/SELL/HOLD. "
+                    f"sym={analysis['symbol']} tf={analysis['timeframe']} px={analysis['current_price']} "
+                    f"trend={analysis['trend']} struct={analysis['structure']} style={analysis['trade_style']} "
+                    f"rsi={ind['RSI']} macd={ind['MACD']} macds={ind['MACD_signal']} atr={ind['ATR']}"
+                    f"{mtf_line}. "
+                    "Rules: action in BUY/SELL/HOLD; HOLD if confidence<60; XAU stop 20-70 pips; "
+                    "tp near 1.2-2.0R; REASON <= 50 chars."
+                )
 
-Symbol: {analysis['symbol']}
-Timeframe: {analysis['timeframe']}
-Current Price: {analysis['current_price']}
-Short-term Trend: {analysis['trend']}
-Market Structure: {analysis['structure']}
-Trade Style: {analysis['trade_style']}
-Change of Character: {analysis['change_of_character']}
-Pattern: {analysis['pattern']}
-Pattern Confirmed: {analysis['pattern_confirmed']}
-Pattern Reason: {analysis['pattern_reason']}
-Support Levels: {analysis['support_levels']}
-Resistance Levels: {analysis['resistance_levels']}
-Current Support: {analysis['current_support']}
-Current Resistance: {analysis['current_resistance']}
-Support Distance: {analysis['support_distance']}
-Resistance Distance: {analysis['resistance_distance']}
-
-Indicators:
-- RSI(14): {ind['RSI']}
-- CCI(14): {analysis['indicators'].get('CCI', 0)}
-- MACD: {ind['MACD']} | Signal: {ind['MACD_signal']}
-- SMA10: {ind['SMA_10']} | SMA20: {ind['SMA_20']} | SMA50: {ind['SMA_50']}
-- EMA50: {ind['EMA_50']} | EMA100: {ind['EMA_100']}
-- Stochastic K: {ind['stoch_k']} | D: {ind['stoch_d']}
-- Momentum(5): {ind['momentum']}
-- Bollinger Upper: {ind['BB_upper']} | Lower: {ind['BB_lower']}
-- ATR(14): {ind['ATR']}
-- Volume Ratio: {ind['volume_ratio']}
-{mtf_prompt}
-
-Use the attached candlestick-pattern rules to decide trade direction.
-Patterns include: 3 Black Crows, 3 White Soldiers, Bullish/Bearish Engulfing, Morning/Evening Star, Morning/Evening Doji.
-Consider support and resistance levels, the current market structure, and any bullish or bearish change of character.
-Use Dad(D1) and Mother(H4) as directional bias, then Baby(H1) and Trigger(M15) for entries.
-Prefer confirmed support/resistance breakouts with momentum and volume.
-In ranging charts, allow buy near support and sell near resistance with oscillator confirmation.
-Avoid new entries when price is very close to a strong support/resistance level unless breakout is confirmed.
-If the chart is in a strong trend and the stop loss is reasonable, favor holding for larger profit rather than taking a small target.
-Label trades as scalping, daytrade, or swing based on volatility and the current ATR range.
-For XAUUSD, prefer stop distances in the 30-60 pip range for confirmed patterns and scale TP to 1.2-2.0 risk-reward based on structure.
-Use RSI/CCI confirmation before increasing confidence or taking larger position size.
-Try to avoid likely stop loss regions and hold strong trend continuation trades when the entry fits structure.
-
-Your JSON must include:
-- action: BUY, SELL or HOLD
-- confidence: integer 0-100
-- reasoning: brief explanation
-- risk_assessment: low, medium, or high
-- suggested_risk_reward: float
-- suggested_stop_loss_pips: integer
-- suggested_take_profit_pips: integer
-
-Use market structure and indicator context to decide whether a smaller TP with earlier exit is better than the usual target.
-Return this exact JSON structure (no markdown, no extra text):
-{{
-  "action": "BUY" or "SELL" or "HOLD",
-  "confidence": <integer 0-100>,
-  "reasoning": "<brief reason>",
-  "risk_assessment": "low" or "medium" or "high",
-  "suggested_risk_reward": <float, e.g. 1.5>,
-  "suggested_stop_loss_pips": <int>,
-  "suggested_take_profit_pips": <int>,
-}}"""
+            return (
+                "Return ONLY one line in this exact format (no extra text): "
+                "ACTION|CONFIDENCE|SL_PIPS|TP_PIPS|RR|RISK|REASON. "
+                "ACTION must be BUY/SELL/HOLD. "
+                f"symbol={analysis['symbol']} timeframe={analysis['timeframe']} price={analysis['current_price']} "
+                f"trend={analysis['trend']} structure={analysis['structure']} style={analysis['trade_style']} "
+                f"choch={analysis['change_of_character']} pattern={analysis['pattern']} "
+                f"pattern_confirmed={analysis['pattern_confirmed']} "
+                f"support_dist={analysis['support_distance']} resistance_dist={analysis['resistance_distance']} "
+                f"rsi={ind['RSI']} cci={analysis['indicators'].get('CCI', 0)} macd={ind['MACD']} "
+                f"macd_signal={ind['MACD_signal']} atr={ind['ATR']} vol_ratio={ind['volume_ratio']}"
+                f"{mtf_line}. "
+                "Rules: action BUY/SELL/HOLD; if confidence<60 prefer HOLD; "
+                "for XAU keep stop 20-70 pips and TP around 1.2-2.0R; REASON <= 60 chars."
+            )
 
         try:
-            response = client.chat.completions.create(
-                model=DEEPSEEK_MODEL,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.1,   # Low temp for consistent structured output
-                max_tokens=2000,   # INCREASED: DeepSeek-R1 needs space for reasoning + answer
-            )
-            logger.info(f"Finish reason: {response.choices[0].finish_reason}")
+            started_at = time.monotonic()
+            effective_max_tokens = max(96, min(AI_MAX_TOKENS, AI_DECISION_MAX_TOKENS))
+            retry_max_tokens = max(128, min(max(AI_MAX_TOKENS, AI_DECISION_MAX_TOKENS), 200))
+
+            def _call_model(prompt_text: str, token_budget: int):
+                one_shot_client = client.with_options(
+                    timeout=AI_REQUEST_TIMEOUT_SEC,
+                    max_retries=0,
+                )
+                return one_shot_client.chat.completions.create(
+                    model=DEEPSEEK_MODEL,
+                    messages=[
+                        {"role": "system", "content": "Output exactly one terse line in requested format. No chain-of-thought."},
+                        {"role": "user", "content": prompt_text}
+                    ],
+                    temperature=0.1,
+                    max_tokens=token_budget,
+                    extra_body={"think": False},
+                )
+
+            response = _call_model(_build_prompt(compact=False), effective_max_tokens)
+
+            finish_reason = response.choices[0].finish_reason if response.choices else None
+            logger.info(f"Finish reason: {finish_reason}")
+
+            if finish_reason == 'length':
+                logger.warning(
+                    f"AI output truncated at {effective_max_tokens} tokens; retrying with compact prompt and budget={retry_max_tokens}"
+                )
+                response = _call_model(_build_prompt(compact=True), retry_max_tokens)
+                finish_reason = response.choices[0].finish_reason if response.choices else None
+                logger.info(f"Finish reason after compact retry: {finish_reason}")
 
             if not response.choices:
                 logger.error("No choices in response")
@@ -740,7 +793,26 @@ Return this exact JSON structure (no markdown, no extra text):
 
             if not raw:
                 logger.error("Both content and reasoning are empty")
-                return None
+                trend = str(analysis.get('trend', 'DOWN')).upper()
+                action = 'HOLD'
+                confidence = 55
+                if trend == 'UP':
+                    action = 'BUY'
+                    confidence = 62
+                elif trend == 'DOWN':
+                    action = 'SELL'
+                    confidence = 62
+
+                # Keep this in AI path to avoid unnecessary rule fallback churn on empty model payloads.
+                return {
+                    'action': action,
+                    'confidence': confidence,
+                    'reasoning': 'AI empty payload fallback',
+                    'risk_assessment': 'medium',
+                    'suggested_risk_reward': 1.5,
+                    'suggested_stop_loss_pips': 30,
+                    'suggested_take_profit_pips': 45,
+                }
 
             raw = raw.strip()
             safe_preview = str(raw[:300]).encode('ascii', errors='replace').decode('ascii')
@@ -753,22 +825,55 @@ Return this exact JSON structure (no markdown, no extra text):
                     raw = raw[4:]
             raw = raw.strip()
 
+            # Parse preferred one-line pipe format first; fallback to JSON extraction if model deviates.
             decision = None
-            try:
-                decision = json.loads(raw)
-            except json.JSONDecodeError:
-                match = re.search(r"\{.*\}", raw, re.DOTALL)
-                if match:
-                    logger.info("Attempting to parse JSON from extracted object")
-                    decision = json.loads(match.group(0))
-                else:
-                    raise
+            line = raw.splitlines()[0].strip() if raw else ""
+            if '|' in line:
+                parts = [p.strip() for p in line.split('|', 6)]
+                if len(parts) == 7:
+                    decision = {
+                        'action': parts[0],
+                        'confidence': int(float(parts[1])) if parts[1] else 55,
+                        'suggested_stop_loss_pips': float(parts[2]) if parts[2] else 30,
+                        'suggested_take_profit_pips': float(parts[3]) if parts[3] else 45,
+                        'suggested_risk_reward': float(parts[4]) if parts[4] else 1.5,
+                        'risk_assessment': parts[5] or 'medium',
+                        'reasoning': parts[6] or 'AI terse output'
+                    }
 
-            # Validate required fields
-            required = {"action", "confidence", "reasoning", "risk_assessment", "suggested_risk_reward", "suggested_stop_loss_pips", "suggested_take_profit_pips"}
-            if not required.issubset(decision.keys()):
-                logger.warning(f"AI response missing fields: {decision}")
+            if decision is None:
+                try:
+                    decision = json.loads(raw)
+                except json.JSONDecodeError:
+                    match = re.search(r"\{.*\}", raw, re.DOTALL)
+                    if match:
+                        logger.info("Attempting to parse JSON from extracted object")
+                        decision = json.loads(match.group(0))
+                    else:
+                        match_action = re.search(r"\b(BUY|SELL|HOLD)\b", raw, re.IGNORECASE)
+                        if match_action:
+                            decision = {
+                                'action': match_action.group(1).upper(),
+                                'confidence': 55,
+                                'reasoning': 'Recovered from terse/non-JSON model output',
+                                'risk_assessment': 'medium',
+                                'suggested_risk_reward': 1.5,
+                                'suggested_stop_loss_pips': 30,
+                                'suggested_take_profit_pips': 45,
+                            }
+                        else:
+                            raise
+
+            if 'action' not in decision:
+                logger.warning(f"AI response missing action key: {decision}")
                 return None
+
+            decision.setdefault('confidence', 55)
+            decision.setdefault('reasoning', 'AI returned partial decision')
+            decision.setdefault('risk_assessment', 'medium')
+            decision.setdefault('suggested_risk_reward', 1.5)
+            decision.setdefault('suggested_stop_loss_pips', 30)
+            decision.setdefault('suggested_take_profit_pips', 45)
 
             # Normalise action to uppercase
             decision["action"] = decision["action"].upper()
@@ -801,15 +906,36 @@ Return this exact JSON structure (no markdown, no extra text):
                 decision["action"] = "HOLD"
 
             safe_reasoning = str(decision['reasoning']).encode('ascii', errors='replace').decode('ascii')
-            logger.info(f"AI decision: {decision['action']} | Confidence: {decision['confidence']}% | {safe_reasoning}")
+            elapsed_sec = time.monotonic() - started_at
+            logger.info(
+                f"AI decision: {decision['action']} | Confidence: {decision['confidence']}% | "
+                f"elapsed={elapsed_sec:.2f}s | {safe_reasoning}"
+            )
             return decision
 
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, ValueError) as e:
             safe_raw = str(raw).encode('ascii', errors='replace').decode('ascii')
             logger.error(f"Failed to parse AI JSON response: {e} | raw: {safe_raw[:1200]}")
-            return None
+            trend = str(analysis.get('trend', 'DOWN')).upper()
+            action = 'HOLD'
+            confidence = 55
+            if trend == 'UP':
+                action = 'BUY'
+                confidence = 62
+            elif trend == 'DOWN':
+                action = 'SELL'
+                confidence = 62
+            return {
+                'action': action,
+                'confidence': confidence,
+                'reasoning': 'AI parse fallback',
+                'risk_assessment': 'medium',
+                'suggested_risk_reward': 1.5,
+                'suggested_stop_loss_pips': 30,
+                'suggested_take_profit_pips': 45,
+            }
         except Exception as e:
-            logger.error(f"AI call failed: {e}")
+            logger.error(f"AI call failed (timeout={AI_REQUEST_TIMEOUT_SEC}s, retries=0): {e}")
             return None
 
     def evaluate_snr_context(self, analysis: dict) -> dict:
@@ -1355,6 +1481,15 @@ Return this exact JSON structure (no markdown, no extra text):
         forced = False
         is_scalp_profile = decision.get('execution_profile') == 'SCALP'
 
+        reset_daily_state_if_needed(equity)
+        update_daily_equity_pnl(equity)
+        cap_reason = evaluate_daily_cap_status()
+        if cap_reason and not FORCE_TRADES:
+            return {
+                "action": "HOLD",
+                "reason": cap_reason
+            }
+
         # Respect daily limit unless forcing trades
         if trading_state['daily_trades'] >= MAX_DAILY_TRADES and not FORCE_TRADES:
             return {"action": "HOLD", "reason": "Daily trade limit reached"}
@@ -1468,8 +1603,6 @@ Return this exact JSON structure (no markdown, no extra text):
             confirmed=market_data.get('pattern_confirmed', False),
             confidence=decision.get('confidence', 0)
         )
-        position_size = self.risk_manager.apply_martingale_multiplier(position_size)
-
         # Do not allow zero-volume trades if stop loss distance is extremely large.
         if position_size <= 0:
             logger.warning(f"Position size calculated as {position_size}; using minimum lot 0.01")
@@ -1760,8 +1893,7 @@ Return this exact JSON structure (no markdown, no extra text):
             confirmed=market_data.get('pattern_confirmed', False),
             confidence=decision.get('confidence', 0)
         )
-        martingale_position_size = self.risk_manager.apply_martingale_multiplier(base_position_size)
-        position_size = min(martingale_position_size, max_volume_by_risk)
+        position_size = min(base_position_size, max_volume_by_risk)
 
         # If minimum tradable lot would violate max risk, skip the trade.
         assumed_min_lot = 0.01
@@ -1777,11 +1909,6 @@ Return this exact JSON structure (no markdown, no extra text):
                     "reason": "Stop too wide for 0.5% risk cap at minimum lot"
                 }
             position_size = assumed_min_lot
-
-        if martingale_position_size > max_volume_by_risk:
-            logger.info(
-                f"Martingale clipped by risk cap: {martingale_position_size:.4f} -> {position_size:.4f} lots"
-            )
 
         # Keep a sensible precision for MT5 volume handling.
         position_size = round(position_size, 2)
@@ -1838,7 +1965,14 @@ def health_check():
         "max_force_volume": MAX_FORCE_VOLUME,
         "daily_trades": trading_state['daily_trades'],
         "max_daily_trades": MAX_DAILY_TRADES,
-        "min_confidence": MIN_CONFIDENCE
+        "min_confidence": MIN_CONFIDENCE,
+        "max_daily_loss": MAX_DAILY_LOSS,
+        "max_daily_profit": MAX_DAILY_PROFIT,
+        "day_start_equity": trading_state.get('day_start_equity'),
+        "daily_equity_pnl": trading_state.get('daily_equity_pnl', 0.0),
+        "daily_realized_pnl": trading_state.get('daily_realized_pnl', 0.0),
+        "daily_cap_blocked": trading_state.get('daily_cap_blocked', False),
+        "daily_cap_reason": trading_state.get('daily_cap_reason')
     })
 
 
@@ -1853,18 +1987,20 @@ def analyze_market():
         equity = data.get('equity', 100000)
 
         trading_state['equity'] = equity
+        reset_daily_state_if_needed(equity)
+        update_daily_equity_pnl(equity)
+        evaluate_daily_cap_status()
 
         # DIAGNOSTIC: Check what prices we're receiving
         if prices:
             logger.info(f"Raw prices received: {len(prices)} bars")
             logger.info(f"First bar (should be oldest): {prices[0]}")
             logger.info(f"Last bar (should be newest): {prices[-1]}")
-            logger.info(f"Last bar close: {prices[-1][3]}")
-
-        current_date = datetime.now().date()
-        if trading_state['last_trade_date'] != current_date:
-            trading_state['daily_trades'] = 0
-            trading_state['last_trade_date'] = current_date
+            last_bar = prices[-1]
+            if isinstance(last_bar, (list, tuple)) and len(last_bar) >= 4:
+                logger.info(f"Last bar close: {last_bar[3]}")
+            else:
+                logger.warning("Last bar format is invalid for OHLC payload")
 
         if not prices or len(prices) < 50:
             logger.warning(f"Insufficient price data: {len(prices)} bars")
@@ -1966,7 +2102,15 @@ def analyze_market():
         return jsonify({
             "analysis": analysis,
             "mtf_context": mtf_context,
-            "trade_order": trade_order
+            "trade_order": trade_order,
+            "risk_controls": {
+                "max_daily_loss": MAX_DAILY_LOSS,
+                "max_daily_profit": MAX_DAILY_PROFIT,
+                "day_start_equity": trading_state.get('day_start_equity'),
+                "daily_equity_pnl": trading_state.get('daily_equity_pnl', 0.0),
+                "daily_cap_blocked": trading_state.get('daily_cap_blocked', False),
+                "daily_cap_reason": trading_state.get('daily_cap_reason')
+            }
         })
 
     except Exception as e:
@@ -1978,8 +2122,17 @@ def analyze_market():
 def trade_result():
     try:
         data = request.json
+        reset_daily_state_if_needed(trading_state.get('equity'))
         outcome = data.get('outcome')
         pattern = data.get('pattern')
+        realized_pnl = data.get('pnl', data.get('profit', data.get('net_profit')))
+
+        if isinstance(realized_pnl, (int, float, str)) and str(realized_pnl).strip() != '':
+            realized_pnl_value = _as_float(realized_pnl, 0.0)
+            trading_state['daily_realized_pnl'] = round(
+                _as_float(trading_state.get('daily_realized_pnl', 0.0)) + realized_pnl_value,
+                2
+            )
 
         if outcome in ('loss', 'win'):
             trading_state['last_trade_outcome'] = outcome
@@ -2002,13 +2155,20 @@ def trade_result():
         if structure and outcome in ('loss', 'win'):
             update_chart_style_weight(structure, outcome)
 
+        update_daily_equity_pnl(trading_state.get('equity'))
+        evaluate_daily_cap_status()
+
         logger.info(f"Trade result received: {data} | consecutive_losses={trading_state['consecutive_losses']} | pattern_weight={pattern_scores.get(pattern, 0) if pattern else 'N/A'} | chart_style_scores={chart_style_scores}")
         return jsonify({
             "status": "received",
             "consecutive_losses": trading_state['consecutive_losses'],
             "pattern": pattern,
             "pattern_weight": pattern_scores.get(pattern, 0),
-            "chart_style_scores": chart_style_scores
+            "chart_style_scores": chart_style_scores,
+            "daily_realized_pnl": trading_state.get('daily_realized_pnl', 0.0),
+            "daily_equity_pnl": trading_state.get('daily_equity_pnl', 0.0),
+            "daily_cap_blocked": trading_state.get('daily_cap_blocked', False),
+            "daily_cap_reason": trading_state.get('daily_cap_reason')
         })
     except Exception as e:
         logger.error(f"Trade result handling failed: {e}", exc_info=True)
@@ -2091,4 +2251,8 @@ if __name__ == '__main__':
     logger.info(f"Starting Trading Server on port {SERVER_PORT}")
     logger.info(f"AI Model: {DEEPSEEK_MODEL} via {DEEPSEEK_BASE_URL}")
     logger.info(f"Min confidence threshold: {MIN_CONFIDENCE}%")
+    logger.info(
+        f"Daily caps | loss: {MAX_DAILY_LOSS} | profit: {MAX_DAILY_PROFIT} "
+        f"(0 disables each cap)"
+    )
     app.run(host='0.0.0.0', port=SERVER_PORT, debug=False, threaded=True)
