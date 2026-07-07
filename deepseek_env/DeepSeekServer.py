@@ -66,6 +66,7 @@ OPPOSITE_SIGNAL_COOLDOWN_SEC = 300
 FLIP_MIN_CONFIDENCE_DELTA = 6
 FAST_TRACK_CONFIDENCE = 80
 FAST_TRACK_FLIP_CONFIDENCE = 85
+HIGH_CONFIDENCE_BYPASS = 90
 
 # Model name - change to your Ollama model e.g. "deepseek-r1:7b" or "deepseek-coder"
 DEEPSEEK_MODEL = os.getenv('DEEPSEEK_MODEL', 'deepseek-r1:7b')
@@ -1051,6 +1052,11 @@ class DeepSeekTrader:
         if action not in ('BUY', 'SELL'):
             return decision
 
+        confidence = int(decision.get('confidence', 0) or 0)
+        if confidence >= HIGH_CONFIDENCE_BYPASS:
+            decision['reasoning'] = f"{decision.get('reasoning', '')} | high-confidence bypass".strip(' |')
+            return decision
+
         higher_bias = mtf_context.get('higher_bias', 'NEUTRAL')
         breakout = mtf_context.get('breakout', {})
         range_setup = mtf_context.get('range_setup', {})
@@ -1102,6 +1108,10 @@ class DeepSeekTrader:
             return decision
         is_scalp = decision.get('execution_profile') == 'SCALP'
         confidence = int(decision.get('confidence', 0) or 0)
+
+        if confidence >= HIGH_CONFIDENCE_BYPASS:
+            decision['reasoning'] = f"{decision.get('reasoning', '')} | high-confidence bypass".strip(' |')
+            return decision
 
         trend = (market_data or {}).get('trend', 'NEUTRAL')
         resolved_mtf = mtf_context or (market_data or {}).get('mtf_context') or {}
