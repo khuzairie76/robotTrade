@@ -14,7 +14,7 @@
 #include <Trade\PositionInfo.mqh>
 #include <Trade\OrderInfo.mqh>
 
-input string   ServerURL        = "http://127.0.0.1:5004";  // DeepSeek Server URL
+input string   ServerURL        = "http://127.0.0.1:5000";  // DeepSeek Server URL
 input string   TradeSymbol      = "";                       // Leave empty to use chart symbol
 input ENUM_TIMEFRAMES TradeTimeframe = PERIOD_H1;            // Trading Timeframe
 input double   RiskPercent      = 0.3;                       // Risk per trade (%)
