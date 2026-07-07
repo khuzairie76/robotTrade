@@ -6,6 +6,8 @@ FIXED VERSION: Added get_ai_decision, fixed signal logic, proper error handling
 
 import os
 import json
+import re
+import time
 import logging
 from datetime import datetime
 from flask import Flask, request, jsonify
@@ -14,17 +16,24 @@ import pandas as pd
 from openai import OpenAI
 from dotenv import load_dotenv
 
-load_dotenv()
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(BASE_DIR, '.env'), override=True)
 
 # Configuration
 DEEPSEEK_API_KEY = os.getenv('DEEPSEEK_API_KEY', 'your-api-key-here')
 DEEPSEEK_BASE_URL = os.getenv('DEEPSEEK_BASE_URL', 'http://localhost:11434/v1')
-RISK_PER_TRADE = 0.005
-MAX_DAILY_TRADES = 9999
-DAILY_PROFIT_CAP = float(os.getenv('DAILY_PROFIT_CAP', '0'))
-DAILY_LOSS_CAP = float(os.getenv('DAILY_LOSS_CAP', '0'))
+RISK_PER_TRADE = 0.003
+MAX_DAILY_TRADES = 20
+DAILY_PROFIT_CAP = float(os.getenv('DAILY_PROFIT_CAP', '2000'))
+DAILY_LOSS_CAP = float(os.getenv('DAILY_LOSS_CAP', '1500'))
+LOSS_PAUSE_TRIGGER = int(os.getenv('LOSS_PAUSE_TRIGGER', '3'))
+LOSS_PAUSE_MINUTES = int(os.getenv('LOSS_PAUSE_MINUTES', '90'))
 SERVER_PORT = 5004
-MIN_CONFIDENCE = 0  # Set to 0 for testing, 60 for live trading
+MIN_CONFIDENCE = int(os.getenv('MIN_CONFIDENCE', '70'))
+AI_HTTP_TIMEOUT_SEC = float(os.getenv('AI_HTTP_TIMEOUT_SEC', '45'))
+AI_DECISION_BUDGET_SEC = float(os.getenv('AI_DECISION_BUDGET_SEC', '65'))
+AI_MIN_RETRY_TIMEOUT_SEC = float(os.getenv('AI_MIN_RETRY_TIMEOUT_SEC', '8'))
+HEALTH_AI_PROBE = os.getenv('HEALTH_AI_PROBE', '0').lower() in ('1', 'true', 'yes', 'on')
 
 # XAU-specific sizing: XAUUSD uses 0.1 pip steps for risk distance.
 XAU_PIP_SIZE = 0.1
@@ -63,11 +72,18 @@ XAU_SANITY_MAX = float(os.getenv('XAU_SANITY_MAX', '5000'))
 MAX_PRICE_DRIFT_VS_QUOTE = float(os.getenv('MAX_PRICE_DRIFT_VS_QUOTE', '0.03'))
 
 # Signal stability controls (without bar-close locking)
-SIGNAL_CONFIRMATION_REQUIRED = 2
+SIGNAL_CONFIRMATION_REQUIRED = int(os.getenv('SIGNAL_CONFIRMATION_REQUIRED', '2'))
 OPPOSITE_SIGNAL_COOLDOWN_SEC = 300
 FLIP_MIN_CONFIDENCE_DELTA = 6
 FAST_TRACK_CONFIDENCE = 80
 FAST_TRACK_FLIP_CONFIDENCE = 85
+MAX_FLIP_REQUIRED_CONFIDENCE = int(os.getenv('MAX_FLIP_REQUIRED_CONFIDENCE', '82'))
+
+# Entry quality gate controls
+QUALITY_GATE_BASE = int(os.getenv('QUALITY_GATE_BASE', '4'))
+QUALITY_GATE_CONFIDENCE_MIN = int(os.getenv('QUALITY_GATE_CONFIDENCE_MIN', '80'))
+QUALITY_GATE_REQUIRE_BREAKOUT = os.getenv('QUALITY_GATE_REQUIRE_BREAKOUT', '1').lower() in ('1', 'true', 'yes', 'on')
+AI_FAILSAFE_HOLD = os.getenv('AI_FAILSAFE_HOLD', '1').lower() in ('1', 'true', 'yes', 'on')
 
 # Model name - change to your Ollama model e.g. "deepseek-r1:7b" or "deepseek-coder"
 DEEPSEEK_MODEL = os.getenv('DEEPSEEK_MODEL', 'deepseek-r1:7b')
@@ -180,6 +196,89 @@ def normalize_ai_decision(decision: dict) -> dict | None:
 
     return normalized
 
+
+def infer_decision_from_text(raw_text: str) -> dict | None:
+    """Best-effort parser for plain-text model replies when JSON extraction fails."""
+    if not raw_text:
+        return None
+
+    text = str(raw_text).strip()
+    upper = text.upper()
+
+    action = None
+    # Prefer explicit action labels first.
+    action_match = re.search(r'\bACTION\s*[:=]\s*(BUY|SELL|HOLD|SCALP)\b', upper)
+    if action_match:
+        action = action_match.group(1)
+    else:
+        # Otherwise use first strong token occurrence.
+        token_match = re.search(r'\b(BUY|SELL|HOLD|SCALP)\b', upper)
+        if token_match:
+            action = token_match.group(1)
+
+    if action is None:
+        bullish_hits = len(re.findall(r'\b(BULLISH|UPTREND|TREND\s*[:=]\s*UP|BUYING\s*PRESSURE|LONG)\b', upper))
+        bearish_hits = len(re.findall(r'\b(BEARISH|DOWNTREND|TREND\s*[:=]\s*DOWN|SELLING\s*PRESSURE|SHORT)\b', upper))
+        indecision_hits = len(re.findall(r'\b(NEUTRAL|RANGE|SIDEWAYS|WAIT|NO\s+TRADE|UNCERTAIN)\b', upper))
+
+        if indecision_hits > 0 and bullish_hits == bearish_hits:
+            action = 'HOLD'
+        elif bullish_hits > bearish_hits:
+            action = 'BUY'
+        elif bearish_hits > bullish_hits:
+            action = 'SELL'
+        else:
+            return None
+
+    confidence = 40
+    conf_match = re.search(r'\bCONFIDENCE\s*[:=]?\s*(\d{1,3})\b', upper)
+    if conf_match:
+        try:
+            confidence = max(0, min(100, int(conf_match.group(1))))
+        except Exception:
+            confidence = 40
+    elif action == 'HOLD':
+        confidence = 35
+
+    rr = XAU_DEFAULT_RISK_REWARD
+    rr_match = re.search(r'\b(?:RISK[_\s-]*REWARD|RR)\s*[:=]?\s*([0-9]+(?:\.[0-9]+)?)\b', upper)
+    if rr_match:
+        try:
+            rr = float(rr_match.group(1))
+        except Exception:
+            rr = XAU_DEFAULT_RISK_REWARD
+
+    sl = XAU_FIXED_STOP_PIPS
+    tp = XAU_FIXED_TP_PIPS
+    sl_match = re.search(r'\b(?:STOP[_\s-]*LOSS|SL)\s*[:=]?\s*(\d{1,4})\b', upper)
+    tp_match = re.search(r'\b(?:TAKE[_\s-]*PROFIT|TP)\s*[:=]?\s*(\d{1,4})\b', upper)
+    if sl_match:
+        try:
+            sl = int(sl_match.group(1))
+        except Exception:
+            sl = XAU_FIXED_STOP_PIPS
+    if tp_match:
+        try:
+            tp = int(tp_match.group(1))
+        except Exception:
+            tp = XAU_FIXED_TP_PIPS
+
+    risk_assessment = 'medium'
+    if 'RISK_ASSESSMENT:LOW' in upper or 'RISK ASSESSMENT: LOW' in upper:
+        risk_assessment = 'low'
+    elif 'RISK_ASSESSMENT:HIGH' in upper or 'RISK ASSESSMENT: HIGH' in upper:
+        risk_assessment = 'high'
+
+    return normalize_ai_decision({
+        'action': action,
+        'confidence': confidence,
+        'reasoning': text,
+        'risk_assessment': risk_assessment,
+        'suggested_risk_reward': rr,
+        'suggested_stop_loss_pips': sl,
+        'suggested_take_profit_pips': tp
+    })
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s',
@@ -191,7 +290,12 @@ app = Flask(__name__)
 
 # Initialize DeepSeek/Ollama client
 try:
-    client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
+    client = OpenAI(
+        api_key=DEEPSEEK_API_KEY,
+        base_url=DEEPSEEK_BASE_URL,
+        timeout=AI_HTTP_TIMEOUT_SEC,
+        max_retries=0,
+    )
     logger.info(f"DeepSeek client initialized | Model: {DEEPSEEK_MODEL} | URL: {DEEPSEEK_BASE_URL}")
 except Exception as e:
     logger.warning(f"DeepSeek not available: {e}")
@@ -205,6 +309,7 @@ trading_state = {
     'daily_cap_reason': None,
     'equity': 100000.0,
     'consecutive_losses': 0,
+    'last_loss_time': None,
     'last_trade_outcome': None,
     'last_trade_order': None,
     'pending_action': None,
@@ -510,6 +615,63 @@ class DeepSeekTrader:
         self.risk_manager = RiskManager()
         self.market_analyzer = MarketAnalyzer()
 
+    def _is_clean_breakout(self, action: str, market_data: dict) -> bool:
+        mtf = market_data.get('mtf_context') or {}
+        breakout = mtf.get('breakout', {})
+        indicators = market_data.get('indicators', {})
+        rsi = float(indicators.get('RSI', 50) or 50)
+        momentum = float(indicators.get('momentum', 0) or 0)
+        trend = market_data.get('trend', 'NEUTRAL')
+
+        if action == 'BUY':
+            return bool(breakout.get('up') or breakout.get('near_up')) and trend == 'UP' and rsi >= 55 and momentum >= 0
+        if action == 'SELL':
+            return bool(breakout.get('down') or breakout.get('near_down')) and trend == 'DOWN' and rsi <= 45 and momentum <= 0
+        return False
+
+    def _structure_quality_score(self, action: str, decision: dict, market_data: dict) -> int:
+        score = 0
+        structure = market_data.get('structure', 'neutral')
+        trend = market_data.get('trend', 'NEUTRAL')
+        mtf = market_data.get('mtf_context') or {}
+        higher_bias = str(mtf.get('higher_bias', '')).upper()
+
+        if (action == 'BUY' and structure == 'uptrend') or (action == 'SELL' and structure == 'downtrend'):
+            score += 1
+
+        if (action == 'BUY' and trend == 'UP') or (action == 'SELL' and trend == 'DOWN'):
+            score += 1
+
+        if (action == 'BUY' and higher_bias in ('BUY', 'BULLISH', 'UP')) or (
+            action == 'SELL' and higher_bias in ('SELL', 'BEARISH', 'DOWN')
+        ):
+            score += 1
+
+        if bool(market_data.get('pattern_confirmed')):
+            score += 1
+
+        if self._is_clean_breakout(action, market_data):
+            score += 1
+
+        indicators = market_data.get('indicators', {})
+        rsi = float(indicators.get('RSI', 50) or 50)
+        if action == 'BUY' and rsi <= 68:
+            score += 1
+        elif action == 'SELL' and rsi >= 32:
+            score += 1
+
+        # Penalize overextended entries when no breakout confirms continuation.
+        if action == 'BUY' and rsi > 80 and not self._is_clean_breakout('BUY', market_data):
+            score -= 1
+        if action == 'SELL' and rsi < 20 and not self._is_clean_breakout('SELL', market_data):
+            score -= 1
+
+        confidence = int(decision.get('confidence', 0) or 0)
+        if confidence >= 75:
+            score += 1
+
+        return score
+
     def _bar_open(self, bar):
         return bar[0]
 
@@ -814,85 +976,39 @@ class DeepSeekTrader:
     Range setup: {mtf_context.get('range_setup')}
     """
 
-        prompt = f"""You are a professional XAUUSD trading analyst.
-Analyze the following market data and return ONLY a valid JSON object with no additional text.
+        prompt = f"""Return ONLY minified JSON (single object, no markdown, no prose).
+    Schema: {{"action":"BUY|SELL|HOLD","confidence":0-100,"reasoning":"<=18 words","risk_assessment":"low|medium|high","suggested_risk_reward":float,"suggested_stop_loss_pips":int,"suggested_take_profit_pips":int}}
 
-Symbol: {analysis['symbol']}
-Timeframe: {analysis['timeframe']}
-Current Price: {analysis['current_price']}
-Short-term Trend: {analysis['trend']}
-Market Structure: {analysis['structure']}
-Trade Style: {analysis['trade_style']}
-Change of Character: {analysis['change_of_character']}
-Pattern: {analysis['pattern']}
-Pattern Confirmed: {analysis['pattern_confirmed']}
-Pattern Reason: {analysis['pattern_reason']}
-Support Levels: {analysis['support_levels']}
-Resistance Levels: {analysis['resistance_levels']}
-Current Support: {analysis['current_support']}
-Current Resistance: {analysis['current_resistance']}
-Support Distance: {analysis['support_distance']}
-Resistance Distance: {analysis['resistance_distance']}
+    Symbol={analysis['symbol']} TF={analysis['timeframe']} Price={analysis['current_price']}
+    Trend={analysis['trend']} Structure={analysis['structure']} Style={analysis['trade_style']} CHOCH={analysis['change_of_character']}
+    Pattern={analysis['pattern']} Confirmed={analysis['pattern_confirmed']}
+    Support={analysis['current_support']} Resistance={analysis['current_resistance']} DistS={analysis['support_distance']} DistR={analysis['resistance_distance']}
+    RSI={ind['RSI']} CCI={analysis['indicators'].get('CCI', 0)} MACD={ind['MACD']} MACDsig={ind['MACD_signal']} ATR={ind['ATR']} VolRatio={ind['volume_ratio']}
+    Bias={mtf_context.get('higher_bias') if mtf_context else 'N/A'} Breakout={mtf_context.get('breakout') if mtf_context else 'N/A'}
 
-Indicators:
-- RSI(14): {ind['RSI']}
-- CCI(14): {analysis['indicators'].get('CCI', 0)}
-- MACD: {ind['MACD']} | Signal: {ind['MACD_signal']}
-- SMA10: {ind['SMA_10']} | SMA20: {ind['SMA_20']} | SMA50: {ind['SMA_50']}
-- EMA50: {ind['EMA_50']} | EMA100: {ind['EMA_100']}
-- Stochastic K: {ind['stoch_k']} | D: {ind['stoch_d']}
-- Momentum(5): {ind['momentum']}
-- Bollinger Upper: {ind['BB_upper']} | Lower: {ind['BB_lower']}
-- ATR(14): {ind['ATR']}
-- Volume Ratio: {ind['volume_ratio']}
-{mtf_prompt}
-
-Use the attached candlestick-pattern rules to decide trade direction.
-Patterns include: 3 Black Crows, 3 White Soldiers, Bullish/Bearish Engulfing, Morning/Evening Star, Morning/Evening Doji.
-Consider support and resistance levels, the current market structure, and any bullish or bearish change of character.
-Use Dad(D1) and Mother(H4) as directional bias, then Baby(H1) and Trigger(M15) for entries.
-Prefer confirmed support/resistance breakouts with momentum and volume.
-In ranging charts, allow buy near support and sell near resistance with oscillator confirmation.
-Avoid new entries when price is very close to a strong support/resistance level unless breakout is confirmed.
-If the chart is in a strong trend and the stop loss is reasonable, favor holding for larger profit rather than taking a small target.
-Label trades as scalping, daytrade, or swing based on volatility and the current ATR range.
-For XAUUSD, prefer stop distances in the 30-60 pip range for confirmed patterns and scale TP to 1.2-2.0 risk-reward based on structure.
-Use RSI/CCI confirmation before increasing confidence or taking larger position size.
-Try to avoid likely stop loss regions and hold strong trend continuation trades when the entry fits structure.
-
-Your JSON must include:
-- action: BUY, SELL or HOLD
-- confidence: integer 0-100
-- reasoning: brief explanation
-- risk_assessment: low, medium, or high
-- suggested_risk_reward: float
-- suggested_stop_loss_pips: integer
-- suggested_take_profit_pips: integer
-
-Use market structure and indicator context to decide whether a smaller TP with earlier exit is better than the usual target.
-Return this exact JSON structure (no markdown, no extra text):
-{{
-  "action": "BUY" or "SELL" or "HOLD",
-  "confidence": <integer 0-100>,
-  "reasoning": "<brief reason>",
-  "risk_assessment": "low" or "medium" or "high",
-  "suggested_risk_reward": <float, e.g. 1.5>,
-  "suggested_stop_loss_pips": <int>,
-  "suggested_take_profit_pips": <int>,
-}}"""
+    Rules: prefer HOLD if uncertain; avoid counter-bias entries without breakout; target practical XAU SL/TP and coherent RR."""
 
         try:
+            decision_started_at = time.monotonic()
             request_kwargs = {
                 'model': DEEPSEEK_MODEL,
-                'messages': [{"role": "user", "content": prompt}],
-                'temperature': 0.1,
-                'max_tokens': 1200,
+                'messages': [
+                    {"role": "system", "content": "Return valid JSON only. No markdown. No explanations."},
+                    {"role": "user", "content": prompt}
+                ],
+                'temperature': 0.0,
+                'max_tokens': 180,
+                'timeout': AI_HTTP_TIMEOUT_SEC,
                 'response_format': {'type': 'json_object'}
             }
 
             try:
                 response = client.chat.completions.create(**request_kwargs)
             except Exception as rf_err:
+                err_text = str(rf_err).lower()
+                if 'timed out' in err_text or 'timeout' in err_text:
+                    logger.error(f"Primary AI request timed out; skipping response_format fallback: {rf_err}")
+                    return None
                 logger.warning(f"Structured response_format unsupported or failed: {rf_err}; retrying without it")
                 request_kwargs.pop('response_format', None)
                 response = client.chat.completions.create(**request_kwargs)
@@ -915,16 +1031,106 @@ Return this exact JSON structure (no markdown, no extra text):
                 return None
 
             preview_source = content_raw if content_raw else reasoning_raw
-            safe_preview = str(preview_source[:300]).encode('ascii', errors='replace').decode('ascii')
-            logger.info(f"Response length: {len(preview_source)} chars, first 300: {safe_preview}")
+            preview_limit = 1200
+            safe_preview = str(preview_source[:preview_limit]).encode('ascii', errors='replace').decode('ascii')
+            logger.info(f"Response length: {len(preview_source)} chars, first {preview_limit}: {safe_preview}")
 
             decision = extract_first_json_object(content_raw)
             if decision is None and reasoning_raw:
                 logger.info("No JSON in content; trying reasoning field")
                 decision = extract_first_json_object(reasoning_raw)
             if decision is None:
-                logger.error("No valid JSON object found in model response")
-                return None
+                primary_salvage = infer_decision_from_text("\n".join([str(content_raw or ""), str(reasoning_raw or "")]))
+                if primary_salvage is not None:
+                    decision = primary_salvage
+                    logger.info("Recovered decision from primary non-JSON text; skipping retry")
+
+            if decision is None:
+                elapsed = time.monotonic() - decision_started_at
+                remaining_budget = AI_DECISION_BUDGET_SEC - elapsed
+                if remaining_budget < AI_MIN_RETRY_TIMEOUT_SEC:
+                    logger.warning(
+                        f"Skipping retry due decision time budget (elapsed={elapsed:.1f}s, "
+                        f"budget={AI_DECISION_BUDGET_SEC:.1f}s)"
+                    )
+                    return None
+
+                retry_timeout = min(AI_HTTP_TIMEOUT_SEC, max(AI_MIN_RETRY_TIMEOUT_SEC, remaining_budget))
+                logger.warning(
+                    f"No valid JSON object found in model response; retrying with compact JSON-only prompt "
+                    f"(timeout={retry_timeout:.1f}s)"
+                )
+                retry_prompt = f"""Return ONLY valid JSON for XAUUSD with no explanation.
+
+Symbol: {analysis['symbol']}
+Timeframe: {analysis['timeframe']}
+Price: {analysis['current_price']}
+Trend: {analysis['trend']}
+Structure: {analysis['structure']}
+Pattern: {analysis['pattern']}
+Pattern Confirmed: {analysis['pattern_confirmed']}
+RSI: {ind['RSI']}
+MACD: {ind['MACD']} | Signal: {ind['MACD_signal']}
+SMA10: {ind['SMA_10']} | SMA20: {ind['SMA_20']}
+Support: {analysis['current_support']}
+Resistance: {analysis['current_resistance']}
+Higher Bias: {mtf_context.get('higher_bias') if mtf_context else 'N/A'}
+Breakout: {mtf_context.get('breakout') if mtf_context else 'N/A'}
+
+Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD if unsure."""
+                retry_kwargs = {
+                    'model': DEEPSEEK_MODEL,
+                    'messages': [
+                        {"role": "system", "content": "Output minified JSON only. No prose."},
+                        {"role": "user", "content": retry_prompt}
+                    ],
+                    'temperature': 0.0,
+                    'max_tokens': 120,
+                    'timeout': retry_timeout,
+                    'response_format': {'type': 'json_object'}
+                }
+                try:
+                    retry_response = client.chat.completions.create(**retry_kwargs)
+                except Exception as retry_rf_err:
+                    retry_err_text = str(retry_rf_err).lower()
+                    if 'timed out' in retry_err_text or 'timeout' in retry_err_text:
+                        logger.error(f"Retry AI request timed out; skipping response_format fallback: {retry_rf_err}")
+                        return None
+                    logger.warning(f"Retry response_format unsupported or failed: {retry_rf_err}; retrying without it")
+                    retry_kwargs.pop('response_format', None)
+                    retry_response = client.chat.completions.create(**retry_kwargs)
+
+                if retry_response.choices:
+                    retry_choice = retry_response.choices[0]
+                    retry_message = retry_choice.message
+                    retry_content = retry_message.content if retry_message.content else ""
+                    retry_reasoning = retry_message.reasoning if hasattr(retry_message, 'reasoning') and retry_message.reasoning else ""
+                    retry_preview_source = retry_content if retry_content else retry_reasoning
+                    safe_retry_preview = str(retry_preview_source[:220]).encode('ascii', errors='replace').decode('ascii')
+                    logger.info(f"Retry response length: {len(retry_preview_source)} chars, first 220: {safe_retry_preview}")
+                    decision = extract_first_json_object(retry_content)
+                    if decision is None and retry_reasoning:
+                        decision = extract_first_json_object(retry_reasoning)
+
+                if decision is None:
+                    # Final salvage: parse plain text into a safe structured decision.
+                    salvage_parts = []
+                    for candidate in (
+                        content_raw,
+                        reasoning_raw,
+                        retry_content if 'retry_content' in locals() else "",
+                        retry_reasoning if 'retry_reasoning' in locals() else ""
+                    ):
+                        if candidate:
+                            salvage_parts.append(str(candidate))
+                    salvage_source = "\n".join(salvage_parts)
+                    decision = infer_decision_from_text(salvage_source)
+                    if decision is not None:
+                        logger.info("Recovered decision from non-JSON text fallback")
+
+                if decision is None:
+                    logger.error("No valid JSON object found in model response after retry")
+                    return None
 
             decision = normalize_ai_decision(decision)
             if decision is None:
@@ -978,9 +1184,20 @@ Return this exact JSON structure (no markdown, no extra text):
         atr = float(indicators.get('ATR', 0) or 0)
         rsi = float(indicators.get('RSI', 50) or 50)
         vol_ratio = float(indicators.get('volume_ratio', 1) or 1)
+        macd = float(indicators.get('MACD', 0) or 0)
+        macd_signal = float(indicators.get('MACD_signal', 0) or 0)
+        momentum = float(indicators.get('momentum', 0) or 0)
+        is_xau = bool(analysis.get('is_xau', False))
+        pip_size = XAU_PIP_SIZE if is_xau else 0.0001
 
-        breakout_up = resistance is not None and price > resistance and rsi >= 55 and vol_ratio >= 1.0
-        breakout_down = support is not None and price < support and rsi <= 45 and vol_ratio >= 1.0
+        breakout_margin = max(atr * 0.08, 6 * pip_size)
+        bullish_momentum = (rsi >= 56 and (macd >= macd_signal or momentum > 0) and vol_ratio >= 0.9)
+        bearish_momentum = (rsi <= 44 and (macd <= macd_signal or momentum < 0) and vol_ratio >= 0.9)
+
+        breakout_up = resistance is not None and price > resistance and bullish_momentum
+        breakout_down = support is not None and price < support and bearish_momentum
+        near_breakout_up = resistance is not None and price >= (resistance - breakout_margin) and bullish_momentum
+        near_breakout_down = support is not None and price <= (support + breakout_margin) and bearish_momentum
 
         near_threshold = max(atr * 0.35, 50)
         support_distance = analysis.get('support_distance')
@@ -994,6 +1211,8 @@ Return this exact JSON structure (no markdown, no extra text):
         return {
             'breakout_up': bool(breakout_up),
             'breakout_down': bool(breakout_down),
+            'near_breakout_up': bool(near_breakout_up),
+            'near_breakout_down': bool(near_breakout_down),
             'range_buy': bool(range_buy),
             'range_sell': bool(range_sell)
         }
@@ -1067,7 +1286,9 @@ Return this exact JSON structure (no markdown, no extra text):
             'higher_bias': higher_bias,
             'breakout': {
                 'up': trigger_ctx['breakout_up'],
-                'down': trigger_ctx['breakout_down']
+                'down': trigger_ctx['breakout_down'],
+                'near_up': trigger_ctx.get('near_breakout_up', False),
+                'near_down': trigger_ctx.get('near_breakout_down', False)
             },
             'range_setup': {
                 'buy': trigger_ctx['range_buy'],
@@ -1087,6 +1308,10 @@ Return this exact JSON structure (no markdown, no extra text):
         breakout = mtf_context.get('breakout', {})
         range_setup = mtf_context.get('range_setup', {})
         is_scalp = decision.get('execution_profile') == 'SCALP'
+        confidence = int(decision.get('confidence', 0) or 0)
+
+        breakout_up_ok = bool(breakout.get('up') or (breakout.get('near_up') and confidence >= 62))
+        breakout_down_ok = bool(breakout.get('down') or (breakout.get('near_down') and confidence >= 62))
 
         if action == 'BUY' and range_setup.get('buy'):
             decision['confidence'] = min(95, int(decision.get('confidence', 0)) + 5)
@@ -1099,13 +1324,13 @@ Return this exact JSON structure (no markdown, no extra text):
 
         # Scalp profile can take selective counter-bias trades; reduce confidence instead of hard-blocking.
         if is_scalp:
-            if (action == 'BUY' and higher_bias == 'SELL' and not breakout.get('up')) or \
-               (action == 'SELL' and higher_bias == 'BUY' and not breakout.get('down')):
+            if (action == 'BUY' and higher_bias == 'SELL' and not breakout_up_ok) or \
+               (action == 'SELL' and higher_bias == 'BUY' and not breakout_down_ok):
                 decision['confidence'] = max(35, int(decision.get('confidence', 0)) - 10)
                 decision['reasoning'] = f"{decision.get('reasoning', '')} | scalp counter-bias caution"
             return decision
 
-        if action == 'BUY' and higher_bias == 'SELL' and not breakout.get('up'):
+        if action == 'BUY' and higher_bias == 'SELL' and not breakout_up_ok:
             return {
                 'action': 'HOLD',
                 'confidence': 35,
@@ -1115,7 +1340,7 @@ Return this exact JSON structure (no markdown, no extra text):
                 'suggested_stop_loss_pips': decision.get('suggested_stop_loss_pips', 300),
                 'suggested_take_profit_pips': decision.get('suggested_take_profit_pips', 450)
             }
-        if action == 'SELL' and higher_bias == 'BUY' and not breakout.get('down'):
+        if action == 'SELL' and higher_bias == 'BUY' and not breakout_down_ok:
             return {
                 'action': 'HOLD',
                 'confidence': 35,
@@ -1138,10 +1363,15 @@ Return this exact JSON structure (no markdown, no extra text):
         trend = (market_data or {}).get('trend', 'NEUTRAL')
         resolved_mtf = mtf_context or (market_data or {}).get('mtf_context') or {}
         higher_bias = resolved_mtf.get('higher_bias', 'NEUTRAL')
+        breakout = resolved_mtf.get('breakout', {})
 
         trend_aligned = (action == 'BUY' and trend == 'UP') or (action == 'SELL' and trend == 'DOWN')
         bias_aligned = (action == 'BUY' and higher_bias == 'BUY') or (action == 'SELL' and higher_bias == 'SELL')
-        fast_track = confidence >= FAST_TRACK_CONFIDENCE and trend_aligned and (bias_aligned or higher_bias == 'NEUTRAL')
+        breakout_aligned = (action == 'BUY' and (breakout.get('up') or breakout.get('near_up'))) or \
+                           (action == 'SELL' and (breakout.get('down') or breakout.get('near_down')))
+        fast_track = confidence >= FAST_TRACK_CONFIDENCE and trend_aligned and (
+            bias_aligned or higher_bias == 'NEUTRAL' or breakout_aligned
+        )
 
         now = datetime.now()
         pending_action = trading_state.get('pending_action')
@@ -1180,7 +1410,7 @@ Return this exact JSON structure (no markdown, no extra text):
                 except Exception:
                     elapsed = OPPOSITE_SIGNAL_COOLDOWN_SEC + 1
                 if elapsed < OPPOSITE_SIGNAL_COOLDOWN_SEC:
-                    if confidence >= FAST_TRACK_FLIP_CONFIDENCE and trend_aligned and bias_aligned:
+                    if confidence >= FAST_TRACK_FLIP_CONFIDENCE and trend_aligned and (bias_aligned or breakout_aligned):
                         decision['reasoning'] = f"{decision.get('reasoning', '')} | cooldown override: strong aligned flip".strip(' |')
                     else:
                         return {
@@ -1193,7 +1423,7 @@ Return this exact JSON structure (no markdown, no extra text):
                             'suggested_take_profit_pips': decision.get('suggested_take_profit_pips', 450)
                         }
 
-            required_conf = last_conf + FLIP_MIN_CONFIDENCE_DELTA
+            required_conf = min(last_conf + FLIP_MIN_CONFIDENCE_DELTA, MAX_FLIP_REQUIRED_CONFIDENCE)
             if confidence < required_conf:
                 if not (confidence >= FAST_TRACK_FLIP_CONFIDENCE and trend_aligned and bias_aligned):
                     return {
@@ -1512,6 +1742,13 @@ Return this exact JSON structure (no markdown, no extra text):
     def execute_trade_decision(self, decision: dict, market_data: dict, equity: float) -> dict:
         forced = False
         is_scalp_profile = decision.get('execution_profile') == 'SCALP'
+        action = decision.get('action')
+        trend = market_data.get('trend', 'NEUTRAL')
+        resolved_mtf = market_data.get('mtf_context') or {}
+        higher_bias = resolved_mtf.get('higher_bias', 'NEUTRAL')
+        trend_aligned = (action == 'BUY' and trend == 'UP') or (action == 'SELL' and trend == 'DOWN')
+        bias_aligned = (action == 'BUY' and higher_bias == 'BUY') or (action == 'SELL' and higher_bias == 'SELL')
+        clean_breakout = self._is_clean_breakout(action, market_data)
 
         cap_reason = refresh_daily_cap_state()
         if cap_reason and not FORCE_TRADES:
@@ -1538,9 +1775,42 @@ Return this exact JSON structure (no markdown, no extra text):
                 suffix = "confirmed pattern boost"
                 decision['reasoning'] = f"{decision.get('reasoning','').strip()} | {suffix}".strip(' |')
 
+        # If AI confidence is conservative but both trend and higher-timeframe context align,
+        # promote confidence to the execution floor to avoid missing clean continuation setups.
+        if decision.get('action') in ('BUY', 'SELL') and decision.get('confidence', 0) < MIN_CONFIDENCE and not FORCE_TRADES:
+            if trend_aligned and (bias_aligned or clean_breakout):
+                decision['confidence'] = max(int(decision.get('confidence', 0)), MIN_CONFIDENCE)
+                decision['reasoning'] = (
+                    f"{decision.get('reasoning', '')} | alignment confidence boost"
+                ).strip(' |')
+
         # Bypass confidence threshold when forcing trades
         if decision['confidence'] < MIN_CONFIDENCE and not FORCE_TRADES:
             return {"action": "HOLD", "reason": f"Confidence {decision['confidence']}% below threshold {MIN_CONFIDENCE}%"}
+
+        # Pause after a loss streak unless a clean breakout setup appears.
+        action = decision.get('action')
+        if action in ('BUY', 'SELL') and not FORCE_TRADES:
+            streak = int(trading_state.get('consecutive_losses', 0) or 0)
+            if streak >= LOSS_PAUSE_TRIGGER:
+                clean_breakout = self._is_clean_breakout(action, market_data)
+                if not clean_breakout:
+                    last_loss_time = trading_state.get('last_loss_time')
+                    pause_sec = max(0, LOSS_PAUSE_MINUTES) * 60
+                    remaining = pause_sec
+                    if last_loss_time and pause_sec > 0:
+                        try:
+                            elapsed = (datetime.now() - datetime.fromisoformat(last_loss_time)).total_seconds()
+                            remaining = max(0, int(pause_sec - elapsed))
+                        except Exception:
+                            remaining = pause_sec
+
+                    if pause_sec == 0 or remaining > 0:
+                        reason = (
+                            f"Loss pause active: consecutive_losses={streak} "
+                            f"(remaining {remaining}s) without clean breakout"
+                        )
+                        return {"action": "HOLD", "reason": reason}
 
         current_price = market_data['current_price']
         atr = market_data['indicators']['ATR']
@@ -1548,6 +1818,84 @@ Return this exact JSON structure (no markdown, no extra text):
         is_xau = 'XAU' in symbol.upper() or 'GOLD' in symbol.upper()
         trade_style = market_data.get('trade_style', 'unknown')
         structure = market_data.get('structure', 'neutral')
+
+        # Anti-chase guard: avoid fresh SELL into overbought strength unless breakout confirms downside.
+        if decision.get('action') == 'SELL' and is_xau and not FORCE_TRADES:
+            indicators = market_data.get('indicators', {})
+            rsi = float(indicators.get('RSI', 50) or 50)
+            sma10 = float(indicators.get('SMA_10', current_price) or current_price)
+            sma20 = float(indicators.get('SMA_20', current_price) or current_price)
+            bb_mid = float(indicators.get('BB_middle', current_price) or current_price)
+            short_midpoint = (sma10 + sma20) / 2 if (sma10 or sma20) else bb_mid
+            if short_midpoint == 0:
+                short_midpoint = bb_mid if bb_mid else current_price
+
+            bearish_breakout = self._is_clean_breakout('SELL', market_data)
+            if rsi > 68 and current_price > short_midpoint and not bearish_breakout:
+                return {
+                    "action": "HOLD",
+                    "reason": (
+                        f"Anti-chase SELL guard: RSI={rsi:.2f}, price={current_price:.2f} above "
+                        f"short-mid={short_midpoint:.2f} without bearish breakout"
+                    )
+                }
+
+        # Anti-chase BUY guard: avoid buying into extreme overbought extension without bullish breakout.
+        if decision.get('action') == 'BUY' and is_xau and not FORCE_TRADES:
+            indicators = market_data.get('indicators', {})
+            rsi = float(indicators.get('RSI', 50) or 50)
+            sma10 = float(indicators.get('SMA_10', current_price) or current_price)
+            sma20 = float(indicators.get('SMA_20', current_price) or current_price)
+            bb_mid = float(indicators.get('BB_middle', current_price) or current_price)
+            short_midpoint = (sma10 + sma20) / 2 if (sma10 or sma20) else bb_mid
+            if short_midpoint == 0:
+                short_midpoint = bb_mid if bb_mid else current_price
+
+            bullish_breakout = self._is_clean_breakout('BUY', market_data)
+            if rsi > 82 and current_price > short_midpoint and not bullish_breakout:
+                return {
+                    "action": "HOLD",
+                    "reason": (
+                        f"Anti-chase BUY guard: RSI={rsi:.2f}, price={current_price:.2f} above "
+                        f"short-mid={short_midpoint:.2f} without bullish breakout"
+                    )
+                }
+
+        # Winrate gate: only take entries with enough confluence to justify execution.
+        quality_score = self._structure_quality_score(decision.get('action'), decision, market_data)
+        min_quality = QUALITY_GATE_BASE
+        if decision.get('confidence', 0) < QUALITY_GATE_CONFIDENCE_MIN:
+            min_quality += 1
+        if not market_data.get('pattern_confirmed', False):
+            min_quality += 1
+        clean_breakout = self._is_clean_breakout(decision.get('action'), market_data)
+        if QUALITY_GATE_REQUIRE_BREAKOUT and not clean_breakout:
+            min_quality += 1
+        if trade_style == 'scalping':
+            min_quality += 1
+
+        trend = market_data.get('trend', 'NEUTRAL')
+        if decision.get('action') == 'BUY' and trend != 'UP' and not clean_breakout:
+            min_quality += 1
+        if decision.get('action') == 'SELL' and trend != 'DOWN' and not clean_breakout:
+            min_quality += 1
+
+        # Preserve quality, but avoid over-filtering when all directional context agrees.
+        if trend_aligned and (bias_aligned or clean_breakout):
+            min_quality = max(2, min_quality - 1)
+
+        if quality_score < min_quality:
+            logger.info(
+                f"Quality gate blocked {decision.get('action')}: score={quality_score} min={min_quality} "
+                f"conf={decision.get('confidence', 0)} breakout={clean_breakout} pattern={market_data.get('pattern_confirmed', False)}"
+            )
+            return {
+                "action": "HOLD",
+                "reason": (
+                    f"Quality gate blocked {decision.get('action')} with score={quality_score} "
+                    f"below min={min_quality}"
+                )
+            }
 
         logger.info(f"XAU trade detection: symbol={symbol} is_xau={is_xau}")
 
@@ -1582,11 +1930,16 @@ Return this exact JSON structure (no markdown, no extra text):
                 f"SCALP profile clamps applied: SL pips={suggested_sl_pips} TP pips={suggested_tp_pips}"
             )
 
+        geometry_distorted = False
+        distortion_reasons = []
+
         # Clamp unreasonable XAU pip suggestions so bad AI output doesn't create extreme stops.
         if is_xau:
             if isinstance(suggested_sl_pips, (int, float)):
                 if suggested_sl_pips < 10 or suggested_sl_pips > 100:
                     logger.warning(f"Clamping XAU suggested stop loss pips from {suggested_sl_pips} to 30")
+                    geometry_distorted = True
+                    distortion_reasons.append('sl_clamped')
                     suggested_sl_pips = 30
 
             tp_cap = 150
@@ -1602,12 +1955,16 @@ Return this exact JSON structure (no markdown, no extra text):
             if isinstance(suggested_tp_pips, (int, float)):
                 if suggested_tp_pips < 20:
                     logger.warning(f"Clamping XAU suggested take profit pips from {suggested_tp_pips} to 20")
+                    geometry_distorted = True
+                    distortion_reasons.append('tp_clamped')
                     suggested_tp_pips = 20
                 elif suggested_tp_pips > tp_cap:
                     logger.warning(
                         f"Clamping XAU suggested take profit pips from {suggested_tp_pips} to {tp_cap} "
                         f"(style={trade_style}, structure={structure})"
                     )
+                    geometry_distorted = True
+                    distortion_reasons.append('tp_clamped')
                     suggested_tp_pips = tp_cap
 
         if suggested_sl_pips and isinstance(suggested_sl_pips, (int, float)):
@@ -1899,12 +2256,34 @@ Return this exact JSON structure (no markdown, no extra text):
                     logger.warning(
                         f"XAU LIMIT entry too far from market ({gap / pip_size:.1f} pips) - forcing MARKET entry"
                     )
+                    geometry_distorted = True
+                    distortion_reasons.append('limit_gap_override')
                     entry_plan['entry_price'] = round(current_price, 2)
                     entry_plan['entry_mode'] = 'MARKET'
                     entry_plan['entry_status'] = 'ENTER_NOW'
                     entry_plan['entry_reason'] = (
                         f"Limit gap capped at {XAU_MAX_LIMIT_ENTRY_GAP_PIPS} pips; switched to market"
                     )
+
+        if geometry_distorted and decision.get('action') in ('BUY', 'SELL') and not FORCE_TRADES:
+            quality_score = self._structure_quality_score(decision.get('action'), decision, market_data)
+            if quality_score < 3:
+                logger.warning(
+                    f"Rejecting distorted geometry trade: reasons={distortion_reasons} quality_score={quality_score}"
+                )
+                return {
+                    "action": "HOLD",
+                    "reason": (
+                        f"Rejected distorted geometry ({','.join(distortion_reasons)}) "
+                        f"with low structure score={quality_score}"
+                    )
+                }
+            old_conf = int(decision.get('confidence', 0) or 0)
+            decision['confidence'] = max(30, old_conf - 20)
+            decision['reasoning'] = (
+                f"{decision.get('reasoning', '')} | geometry distorted ({','.join(distortion_reasons)}) "
+                f"confidence {old_conf}->{decision['confidence']}"
+            ).strip(' |')
 
         trade_order['entry_price'] = entry_plan['entry_price']
         trade_order['entry_mode'] = entry_plan['entry_mode']
@@ -1998,13 +2377,16 @@ def health_check():
     reset_daily_state_if_needed()
     refresh_daily_cap_state()
 
-    ai_status = "unavailable"
-    if client:
+    ai_status = "connected" if client else "unavailable"
+    probe_requested = HEALTH_AI_PROBE or str(request.args.get('probe', '0')).lower() in ('1', 'true', 'yes', 'on')
+
+    if client and probe_requested:
         try:
             client.chat.completions.create(
                 model=DEEPSEEK_MODEL,
                 messages=[{"role": "user", "content": "Reply OK"}],
                 max_tokens=5,
+                timeout=min(AI_HTTP_TIMEOUT_SEC, 5),
             )
             ai_status = "connected"
         except Exception as e:
@@ -2120,8 +2502,20 @@ def analyze_market():
             decision = trader.get_ai_decision(analysis, mtf_context)
 
         if decision is None:
-            logger.info("Falling back to rule-based signal")
-            decision = trader.default_trading_signal(analysis)
+            if AI_FAILSAFE_HOLD:
+                logger.info("AI parse failed; using fail-safe HOLD instead of rule fallback")
+                decision = {
+                    "action": "HOLD",
+                    "confidence": 30,
+                    "reasoning": "AI parse failed; fail-safe hold",
+                    "risk_assessment": "high",
+                    "suggested_risk_reward": 1.5,
+                    "suggested_stop_loss_pips": XAU_FIXED_STOP_PIPS,
+                    "suggested_take_profit_pips": XAU_FIXED_TP_PIPS
+                }
+            else:
+                logger.info("Falling back to rule-based signal")
+                decision = trader.default_trading_signal(analysis)
 
         raw_action = decision.get('action')
         raw_conf = decision.get('confidence')
@@ -2171,8 +2565,10 @@ def trade_result():
             trading_state['last_trade_outcome'] = outcome
             if outcome == 'loss':
                 trading_state['consecutive_losses'] = trading_state.get('consecutive_losses', 0) + 1
+                trading_state['last_loss_time'] = datetime.now().isoformat()
             else:
                 trading_state['consecutive_losses'] = 0
+                trading_state['last_loss_time'] = None
 
         if pattern and outcome in ('loss', 'win'):
             update_pattern_weight(pattern, outcome)

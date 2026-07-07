@@ -17,14 +17,14 @@
 input string   ServerURL        = "http://127.0.0.1:5004";  // DeepSeek Server URL
 input string   TradeSymbol      = "";                       // Leave empty to use chart symbol
 input ENUM_TIMEFRAMES TradeTimeframe = PERIOD_H1;            // Trading Timeframe
-input double   RiskPercent      = 0.5;                       // Risk per trade (%)
-input int      MaxDailyTrades   = 500;                       // Max daily trades
+input double   RiskPercent      = 0.3;                       // Risk per trade (%)
+input int      MaxDailyTrades   = 20;                       // Max daily trades
 input int      MagicNumber      = 2024002;                   // EA Magic Number
 input int      MaxBars          = 100;                       // Bars for analysis
-input int      ServerTimeout    = 5000;                      // Server timeout (ms)
+input int      ServerTimeout    = 25000;                     // Server timeout (ms)
 input int      CheckInterval    = 300;                       // Seconds between checks
-input double   DailyProfitCap   = 0.0;                       // Stop new entries when daily realized PnL >= cap (account currency, 0=off)
-input double   DailyLossCap     = 0.0;                       // Stop new entries when daily realized PnL <= -cap (account currency, 0=off)
+input double   DailyProfitCap   = 2000;                       // Stop new entries when daily realized PnL >= cap (account currency, 0=off)
+input double   DailyLossCap     = 1500;                       // Stop new entries when daily realized PnL <= -cap (account currency, 0=off)
 input ENUM_TIMEFRAMES DadTimeframe     = PERIOD_D1;          // Higher timeframe (Dad)
 input ENUM_TIMEFRAMES MotherTimeframe  = PERIOD_H4;          // Bias timeframe (Mother)
 input ENUM_TIMEFRAMES BabyTimeframe    = PERIOD_H1;          // Setup timeframe (Baby)
@@ -190,8 +190,25 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTick()
 {
+    RunAnalysisCycle("tick");
+}
+
+void RunAnalysisCycle(string source)
+{
     if(!IsTradingAllowed())
+    {
+        static datetime lastBlockedLog = 0;
+        if(TimeCurrent() - lastBlockedLog >= 60)
+        {
+            Print("Analysis skipped (", source, "): trading not allowed | terminal=",
+                  (int)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED),
+                  " mql=", (int)MQLInfoInteger(MQL_TRADE_ALLOWED),
+                  " account=", (int)AccountInfoInteger(ACCOUNT_TRADE_ALLOWED),
+                  " expert=", (int)AccountInfoInteger(ACCOUNT_TRADE_EXPERT));
+            lastBlockedLog = TimeCurrent();
+        }
         return;
+    }
 
     EnsureDailyState();
 
@@ -242,6 +259,21 @@ bool HasOpenPosition()
     return false;
 }
 
+int CountOpenPositions()
+{
+    int count = 0;
+    for(int i = PositionsTotal() - 1; i >= 0; i--)
+    {
+        if(positionInfo.SelectByIndex(i))
+        {
+            if(positionInfo.Symbol() == g_tradeSymbol &&
+               positionInfo.Magic() == MagicNumber)
+                count++;
+        }
+    }
+    return count;
+}
+
 bool HasPendingOrder()
 {
     for(int i = OrdersTotal() - 1; i >= 0; i--)
@@ -254,6 +286,82 @@ bool HasPendingOrder()
         }
     }
     return false;
+}
+
+int CountPendingOrders()
+{
+    int count = 0;
+    for(int i = OrdersTotal() - 1; i >= 0; i--)
+    {
+        if(orderInfo.SelectByIndex(i))
+        {
+            if(orderInfo.Symbol() == g_tradeSymbol &&
+               orderInfo.Magic() == MagicNumber)
+                count++;
+        }
+    }
+    return count;
+}
+
+void EnforceSingleEntryPolicy()
+{
+    int openCount = CountOpenPositions();
+    int pendingCount = CountPendingOrders();
+
+    // If a live position exists, remove all pending entries to avoid stacking.
+    if(openCount >= 1 && pendingCount > 0)
+    {
+        Print("Single-entry policy: open position exists; deleting all pending orders.");
+        DeletePendingOrders();
+        pendingCount = CountPendingOrders();
+    }
+
+    // If no position exists but multiple pending entries were created, keep only one.
+    if(openCount == 0 && pendingCount > 1)
+    {
+        ulong keepTicket = 0;
+        datetime oldestTime = 0;
+
+        for(int i = OrdersTotal() - 1; i >= 0; i--)
+        {
+            if(orderInfo.SelectByIndex(i))
+            {
+                if(orderInfo.Symbol() == g_tradeSymbol &&
+                   orderInfo.Magic() == MagicNumber)
+                {
+                    datetime setupTime = orderInfo.TimeSetup();
+                    if(keepTicket == 0 || setupTime < oldestTime)
+                    {
+                        keepTicket = orderInfo.Ticket();
+                        oldestTime = setupTime;
+                    }
+                }
+            }
+        }
+
+        for(int i = OrdersTotal() - 1; i >= 0; i--)
+        {
+            if(orderInfo.SelectByIndex(i))
+            {
+                if(orderInfo.Symbol() == g_tradeSymbol &&
+                   orderInfo.Magic() == MagicNumber)
+                {
+                    ulong ticket = orderInfo.Ticket();
+                    if(ticket != keepTicket)
+                    {
+                        if(trade.OrderDelete(ticket))
+                            Print("Single-entry policy: deleted duplicate pending order ticket: ", ticket);
+                        else
+                            Print("Single-entry policy: failed to delete duplicate pending order ticket: ", ticket,
+                                  " | RetCode: ", trade.ResultRetcode(),
+                                  " | ", trade.ResultRetcodeDescription());
+                    }
+                }
+            }
+        }
+
+        Print("Single-entry policy: kept pending order ticket: ", keepTicket);
+    }
 }
 
 bool DeletePendingOrders()
@@ -307,6 +415,7 @@ bool DeleteStalePendingOrders()
                     ulong ticket = orderInfo.Ticket();
                     if(trade.OrderDelete(ticket))
                     {
+            EnforceSingleEntryPolicy();
                         Print("Deleted stale pending order ticket: ", ticket,
                               " | Age: ", ageSec, " sec");
                         deleted = true;
@@ -509,7 +618,11 @@ void SendToServer(string jsonData)
 
     if(httpCode != 200)
     {
-        Print("Server returned HTTP ", httpCode);
+        string errBody = CharArrayToString(g_resultData, 0, ArraySize(g_resultData));
+        Print("Server returned HTTP ", httpCode,
+              " | BodyLen: ", StringLen(errBody),
+              " | Body: ", errBody,
+              " | RespHeaders: ", g_responseHeaders);
         return;
     }
 
@@ -538,7 +651,22 @@ void CheckServerHealth()
         return;
     }
 
+    if(httpCode != 200)
+    {
+        string errResp = CharArrayToString(resultData, 0, ArraySize(resultData));
+        Print("Server health HTTP ", httpCode,
+              " | BodyLen: ", StringLen(errResp),
+              " | Body: ", errResp);
+        return;
+    }
+
     string resp = CharArrayToString(resultData, 0, ArraySize(resultData));
+    if(StringLen(resp) == 0)
+    {
+        Print("Server health: <empty body> HTTP 200");
+        return;
+    }
+
     Print("Server health: ", resp);
 }
 
@@ -745,6 +873,16 @@ void ExecuteTrade(string tradeOrderStr)
     {
         entry_mode = "MARKET";
         Print("SCALP profile override: forcing MARKET execution instead of LIMIT.");
+    }
+
+    // Hard single-entry rule: if any active position or pending exists, do not place a new order.
+    int openCount = CountOpenPositions();
+    int pendingCount = CountPendingOrders();
+    if(openCount > 0 || pendingCount > 0)
+    {
+        Print("Single-entry policy: existing entry detected (open=", openCount,
+              ", pending=", pendingCount, ") - skipping new order.");
+        return;
     }
 
     bool pendingExists = HasPendingOrder();
@@ -1047,4 +1185,7 @@ void OnTimer()
           " | PnL cap hit: ", (pnlCapHit ? "YES" : "NO"),
           " | Equity: $", DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2),
           " | Open positions: ", PositionsTotal());
+
+    // Run analysis on timer too, so the EA still requests decisions when ticks are sparse.
+    RunAnalysisCycle("timer");
 }
