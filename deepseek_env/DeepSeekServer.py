@@ -24,7 +24,7 @@ DEEPSEEK_BASE_URL = os.getenv('DEEPSEEK_BASE_URL', 'http://localhost:11434/v1')
 RISK_PER_TRADE = 0.003
 MAX_DAILY_TRADES = 20
 SERVER_PORT = 5000
-MIN_CONFIDENCE = 70  # Set to 0 for testing, 60 for live trading
+MIN_CONFIDENCE = 65  # Set to 0 for testing, 60 for live trading
 MAX_DAILY_LOSS = float(os.getenv('MAX_DAILY_LOSS', '150'))
 MAX_DAILY_PROFIT = float(os.getenv('MAX_DAILY_PROFIT', '300'))
 
@@ -62,10 +62,11 @@ MAX_PRICE_DRIFT_VS_QUOTE = float(os.getenv('MAX_PRICE_DRIFT_VS_QUOTE', '0.03'))
 
 # Signal stability controls (without bar-close locking)
 SIGNAL_CONFIRMATION_REQUIRED = 2
-OPPOSITE_SIGNAL_COOLDOWN_SEC = 300
+OPPOSITE_SIGNAL_COOLDOWN_SEC = 180
 FLIP_MIN_CONFIDENCE_DELTA = 6
-FAST_TRACK_CONFIDENCE = 80
-FAST_TRACK_FLIP_CONFIDENCE = 85
+FAST_TRACK_CONFIDENCE = 75
+FAST_TRACK_FLIP_CONFIDENCE = 82
+HIGH_CONFIDENCE_BYPASS = 90
 
 # Model name - change to your Ollama model e.g. "deepseek-r1:7b" or "deepseek-coder"
 DEEPSEEK_MODEL = os.getenv('DEEPSEEK_MODEL', 'deepseek-r1:7b')
@@ -704,6 +705,24 @@ class DeepSeekTrader:
 
         ind = analysis['indicators']
 
+        def _extract_confidence_from_text(text: str) -> int | None:
+            if not text:
+                return None
+
+            # Prefer explicit "confidence" mentions over generic percentages.
+            match = re.search(r"confidence[^0-9]{0,20}(\d{1,3})(?:\s*%)?", text, re.IGNORECASE)
+            if not match:
+                match = re.search(r"\b(\d{1,3})\s*%", text)
+            if not match:
+                return None
+
+            try:
+                value = int(match.group(1))
+            except Exception:
+                return None
+
+            return max(0, min(100, value))
+
         def _build_prompt(compact: bool = False) -> str:
             mtf_line = ""
             if mtf_context:
@@ -744,8 +763,10 @@ class DeepSeekTrader:
 
         try:
             started_at = time.monotonic()
-            effective_max_tokens = max(96, min(AI_MAX_TOKENS, AI_DECISION_MAX_TOKENS))
-            retry_max_tokens = max(128, min(max(AI_MAX_TOKENS, AI_DECISION_MAX_TOKENS), 200))
+            effective_max_tokens = max(160, min(AI_MAX_TOKENS, AI_DECISION_MAX_TOKENS))
+            retry_max_tokens = min(900, max(AI_MAX_TOKENS, AI_DECISION_MAX_TOKENS))
+            if retry_max_tokens <= effective_max_tokens:
+                retry_max_tokens = min(900, effective_max_tokens + 160)
 
             def _call_model(prompt_text: str, token_budget: int):
                 one_shot_client = client.with_options(
@@ -851,10 +872,11 @@ class DeepSeekTrader:
                         decision = json.loads(match.group(0))
                     else:
                         match_action = re.search(r"\b(BUY|SELL|HOLD)\b", raw, re.IGNORECASE)
+                        parsed_conf = _extract_confidence_from_text(raw)
                         if match_action:
                             decision = {
                                 'action': match_action.group(1).upper(),
-                                'confidence': 55,
+                                'confidence': parsed_conf if parsed_conf is not None else 55,
                                 'reasoning': 'Recovered from terse/non-JSON model output',
                                 'risk_assessment': 'medium',
                                 'suggested_risk_reward': 1.5,
@@ -1051,6 +1073,11 @@ class DeepSeekTrader:
         if action not in ('BUY', 'SELL'):
             return decision
 
+        confidence = int(decision.get('confidence', 0) or 0)
+        if confidence >= HIGH_CONFIDENCE_BYPASS:
+            decision['reasoning'] = f"{decision.get('reasoning', '')} | high-confidence bypass".strip(' |')
+            return decision
+
         higher_bias = mtf_context.get('higher_bias', 'NEUTRAL')
         breakout = mtf_context.get('breakout', {})
         range_setup = mtf_context.get('range_setup', {})
@@ -1102,6 +1129,10 @@ class DeepSeekTrader:
             return decision
         is_scalp = decision.get('execution_profile') == 'SCALP'
         confidence = int(decision.get('confidence', 0) or 0)
+
+        if confidence >= HIGH_CONFIDENCE_BYPASS:
+            decision['reasoning'] = f"{decision.get('reasoning', '')} | high-confidence bypass".strip(' |')
+            return decision
 
         trend = (market_data or {}).get('trend', 'NEUTRAL')
         resolved_mtf = mtf_context or (market_data or {}).get('mtf_context') or {}
@@ -1480,6 +1511,10 @@ class DeepSeekTrader:
     def execute_trade_decision(self, decision: dict, market_data: dict, equity: float) -> dict:
         forced = False
         is_scalp_profile = decision.get('execution_profile') == 'SCALP'
+        high_confidence_bypass = (
+            decision.get('action') in ('BUY', 'SELL') and
+            int(decision.get('confidence', 0) or 0) >= HIGH_CONFIDENCE_BYPASS
+        )
 
         reset_daily_state_if_needed(equity)
         update_daily_equity_pnl(equity)
@@ -1505,14 +1540,14 @@ class DeepSeekTrader:
                 return {"action": "HOLD", "reason": decision.get('reasoning', 'No signal')}
 
         # Boost fallback confidence when patterns are confirmed
-        if market_data.get('pattern_confirmed') and decision['action'] in ('BUY', 'SELL'):
+        if market_data.get('pattern_confirmed') and decision['action'] in ('BUY', 'SELL') and not high_confidence_bypass:
             if decision['confidence'] < 70:
                 decision['confidence'] = min(85, decision['confidence'] + 15)
                 suffix = "confirmed pattern boost"
                 decision['reasoning'] = f"{decision.get('reasoning','').strip()} | {suffix}".strip(' |')
 
         # Bypass confidence threshold when forcing trades
-        if decision['confidence'] < MIN_CONFIDENCE and not FORCE_TRADES:
+        if decision['confidence'] < MIN_CONFIDENCE and not FORCE_TRADES and not high_confidence_bypass:
             return {"action": "HOLD", "reason": f"Confidence {decision['confidence']}% below threshold {MIN_CONFIDENCE}%"}
 
         current_price = market_data['current_price']
