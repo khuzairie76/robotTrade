@@ -1490,6 +1490,13 @@ class DeepSeekTrader:
     def execute_trade_decision(self, decision: dict, market_data: dict, equity: float) -> dict:
         forced = False
         is_scalp_profile = decision.get('execution_profile') == 'SCALP'
+        high_confidence_bypass = (
+            decision.get('action') in ('BUY', 'SELL') and
+            int(decision.get('confidence', 0) or 0) >= HIGH_CONFIDENCE_BYPASS
+        )
+
+        if high_confidence_bypass:
+            decision['reasoning'] = f"{decision.get('reasoning', '')} | hard bypass >= {HIGH_CONFIDENCE_BYPASS}%".strip(' |')
 
         reset_daily_state_if_needed(equity)
         update_daily_equity_pnl(equity)
@@ -1515,14 +1522,14 @@ class DeepSeekTrader:
                 return {"action": "HOLD", "reason": decision.get('reasoning', 'No signal')}
 
         # Boost fallback confidence when patterns are confirmed
-        if market_data.get('pattern_confirmed') and decision['action'] in ('BUY', 'SELL'):
+        if market_data.get('pattern_confirmed') and decision['action'] in ('BUY', 'SELL') and not high_confidence_bypass:
             if decision['confidence'] < 70:
                 decision['confidence'] = min(85, decision['confidence'] + 15)
                 suffix = "confirmed pattern boost"
                 decision['reasoning'] = f"{decision.get('reasoning','').strip()} | {suffix}".strip(' |')
 
         # Bypass confidence threshold when forcing trades
-        if decision['confidence'] < MIN_CONFIDENCE and not FORCE_TRADES:
+        if decision['confidence'] < MIN_CONFIDENCE and not FORCE_TRADES and not high_confidence_bypass:
             return {"action": "HOLD", "reason": f"Confidence {decision['confidence']}% below threshold {MIN_CONFIDENCE}%"}
 
         current_price = market_data['current_price']
