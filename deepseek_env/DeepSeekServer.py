@@ -629,48 +629,141 @@ class DeepSeekTrader:
             return bool(breakout.get('down') or breakout.get('near_down')) and trend == 'DOWN' and rsi <= 45 and momentum <= 0
         return False
 
-    def _structure_quality_score(self, action: str, decision: dict, market_data: dict) -> int:
-        score = 0
+    def _setup_quality_snapshot(self, action: str, decision: dict, market_data: dict) -> dict:
+        if action not in ('BUY', 'SELL'):
+            return {
+                'score': 0,
+                'min_required': 999,
+                'hard_block': True,
+                'hard_reason': 'Non-actionable decision',
+                'flags': ['non_actionable']
+            }
+
+        indicators = market_data.get('indicators', {})
         structure = market_data.get('structure', 'neutral')
         trend = market_data.get('trend', 'NEUTRAL')
         mtf = market_data.get('mtf_context') or {}
-        higher_bias = str(mtf.get('higher_bias', '')).upper()
-
-        if (action == 'BUY' and structure == 'uptrend') or (action == 'SELL' and structure == 'downtrend'):
-            score += 1
-
-        if (action == 'BUY' and trend == 'UP') or (action == 'SELL' and trend == 'DOWN'):
-            score += 1
-
-        if (action == 'BUY' and higher_bias in ('BUY', 'BULLISH', 'UP')) or (
-            action == 'SELL' and higher_bias in ('SELL', 'BEARISH', 'DOWN')
-        ):
-            score += 1
-
-        if bool(market_data.get('pattern_confirmed')):
-            score += 1
-
-        if self._is_clean_breakout(action, market_data):
-            score += 1
-
-        indicators = market_data.get('indicators', {})
-        rsi = float(indicators.get('RSI', 50) or 50)
-        if action == 'BUY' and rsi <= 68:
-            score += 1
-        elif action == 'SELL' and rsi >= 32:
-            score += 1
-
-        # Penalize overextended entries when no breakout confirms continuation.
-        if action == 'BUY' and rsi > 80 and not self._is_clean_breakout('BUY', market_data):
-            score -= 1
-        if action == 'SELL' and rsi < 20 and not self._is_clean_breakout('SELL', market_data):
-            score -= 1
-
+        higher_bias = str(mtf.get('higher_bias', 'NEUTRAL')).upper()
+        trade_style = market_data.get('trade_style', 'unknown')
+        pattern_confirmed = bool(market_data.get('pattern_confirmed', False))
+        pattern_weight = float(market_data.get('pattern_weight', 0) or 0)
         confidence = int(decision.get('confidence', 0) or 0)
-        if confidence >= 75:
-            score += 1
+        rsi = float(indicators.get('RSI', 50) or 50)
+        macd = float(indicators.get('MACD', 0) or 0)
+        macd_signal = float(indicators.get('MACD_signal', 0) or 0)
+        momentum = float(indicators.get('momentum', 0) or 0)
+        volume_ratio = float(indicators.get('volume_ratio', 1) or 1)
+        clean_breakout = self._is_clean_breakout(action, market_data)
 
-        return score
+        trend_aligned = (action == 'BUY' and trend == 'UP') or (action == 'SELL' and trend == 'DOWN')
+        bias_aligned = (action == 'BUY' and higher_bias in ('BUY', 'BULLISH', 'UP')) or (
+            action == 'SELL' and higher_bias in ('SELL', 'BEARISH', 'DOWN')
+        )
+        momentum_aligned = (action == 'BUY' and (macd >= macd_signal or momentum > 0)) or (
+            action == 'SELL' and (macd <= macd_signal or momentum < 0)
+        )
+        rsi_ok = (action == 'BUY' and rsi <= 70) or (action == 'SELL' and rsi >= 30)
+
+        chart_style_bias = 0.0
+        for tag in (trade_style, structure, market_data.get('change_of_character')):
+            if tag:
+                chart_style_bias += float(chart_style_scores.get(tag, 0) or 0)
+
+        score = 0
+        flags = []
+
+        if trend_aligned:
+            score += 2
+            flags.append('trend_aligned')
+        if bias_aligned:
+            score += 2
+            flags.append('mtf_bias_aligned')
+        if clean_breakout:
+            score += 2
+            flags.append('clean_breakout')
+        if pattern_confirmed:
+            score += 2
+            flags.append('pattern_confirmed')
+        if momentum_aligned:
+            score += 1
+            flags.append('momentum_aligned')
+        if rsi_ok:
+            score += 1
+            flags.append('rsi_acceptable')
+        if volume_ratio >= 1.0:
+            score += 1
+            flags.append('volume_supportive')
+
+        if confidence >= max(QUALITY_GATE_CONFIDENCE_MIN, MIN_CONFIDENCE + 8):
+            score += 1
+            flags.append('confidence_strong')
+
+        if pattern_weight <= -1.0:
+            score -= 1
+            flags.append('pattern_history_negative')
+        elif pattern_weight >= 1.0:
+            score += 1
+            flags.append('pattern_history_positive')
+
+        if chart_style_bias <= -1.5:
+            score -= 2
+            flags.append('style_history_negative')
+        elif chart_style_bias >= 1.5:
+            score += 1
+            flags.append('style_history_positive')
+
+        if action == 'BUY' and rsi >= 78 and not clean_breakout:
+            score -= 2
+            flags.append('buy_overextended')
+        if action == 'SELL' and rsi <= 22 and not clean_breakout:
+            score -= 2
+            flags.append('sell_overextended')
+
+        min_quality = QUALITY_GATE_BASE
+        if confidence < QUALITY_GATE_CONFIDENCE_MIN:
+            min_quality += 1
+        if trade_style == 'scalping':
+            min_quality += 1
+        if QUALITY_GATE_REQUIRE_BREAKOUT and not clean_breakout and not pattern_confirmed:
+            min_quality += 1
+        if not trend_aligned and not clean_breakout:
+            min_quality += 1
+        if higher_bias in ('BUY', 'SELL', 'BULLISH', 'BEARISH', 'UP', 'DOWN') and not bias_aligned and not clean_breakout:
+            min_quality += 1
+
+        if trend_aligned and bias_aligned and (clean_breakout or pattern_confirmed):
+            min_quality = max(3, min_quality - 1)
+
+        hard_block = False
+        hard_reason = ''
+
+        if confidence < MIN_CONFIDENCE:
+            hard_block = True
+            hard_reason = f'Confidence {confidence}% below threshold {MIN_CONFIDENCE}%'
+            flags.append('hard_block_confidence')
+        elif higher_bias in ('BUY', 'SELL') and not bias_aligned and not clean_breakout and confidence < max(MIN_CONFIDENCE + 10, QUALITY_GATE_CONFIDENCE_MIN):
+            hard_block = True
+            hard_reason = f'Counter-bias setup without breakout (bias={higher_bias}, conf={confidence}%)'
+            flags.append('hard_block_counter_bias')
+
+        return {
+            'score': int(score),
+            'min_required': int(min_quality),
+            'hard_block': bool(hard_block),
+            'hard_reason': hard_reason,
+            'flags': flags,
+            'confidence': confidence,
+            'trend_aligned': trend_aligned,
+            'bias_aligned': bias_aligned,
+            'clean_breakout': clean_breakout,
+            'pattern_confirmed': pattern_confirmed,
+            'pattern_weight': pattern_weight,
+            'chart_style_bias': round(chart_style_bias, 2)
+        }
+
+    def _structure_quality_score(self, action: str, decision: dict, market_data: dict) -> int:
+        snapshot = self._setup_quality_snapshot(action, decision, market_data)
+        return int(snapshot.get('score', 0))
 
     def _bar_open(self, bar):
         return bar[0]
@@ -1490,7 +1583,15 @@ Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD i
         pullback_buffer = max(atr * 0.2, 3.5 if is_xau else current_price * 0.00012)
         market_distance = abs(current_price - take_profit) if take_profit else abs(current_price - stop_loss)
         strong_breakout = bool(market_data.get('change_of_character') in ('bullish', 'bearish')) or bool(market_data.get('pattern_confirmed'))
-        high_momentum = bool(market_data.get('trend') == 'UP' and action == 'BUY' or market_data.get('trend') == 'DOWN' and action == 'SELL')
+        indicators = market_data.get('indicators', {})
+        macd = float(indicators.get('MACD', 0) or 0)
+        macd_signal = float(indicators.get('MACD_signal', 0) or 0)
+        momentum = float(indicators.get('momentum', 0) or 0)
+        volume_ratio = float(indicators.get('volume_ratio', 1) or 1)
+        trend_aligned = bool((market_data.get('trend') == 'UP' and action == 'BUY') or (market_data.get('trend') == 'DOWN' and action == 'SELL'))
+        momentum_aligned = bool((action == 'BUY' and (macd >= macd_signal and momentum >= 0)) or (action == 'SELL' and (macd <= macd_signal and momentum <= 0)))
+        high_momentum = bool(trend_aligned and momentum_aligned and volume_ratio >= 1.0)
+        clean_breakout = self._is_clean_breakout(action, market_data)
         tight_entry = market_distance <= (atr * 0.25 if atr > 0 else (3 if is_xau else current_price * 0.0001))
         mtf_context = market_data.get('mtf_context') or {}
         breakout_bias = mtf_context.get('breakout', {})
@@ -1560,12 +1661,12 @@ Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD i
             entry_price = current_price - pullback_buffer
             if current_support is not None:
                 entry_price = max(entry_price, current_support + entry_buffer)
-            if strong_breakout or high_momentum or current_price <= entry_price + entry_buffer:
+            if clean_breakout or (strong_breakout and high_momentum and tight_entry) or current_price <= entry_price + (entry_buffer * 0.5):
                 return {
                     'entry_price': round(current_price, 2 if is_xau else 5),
                     'entry_mode': 'MARKET',
                     'entry_status': 'ENTER_NOW',
-                    'entry_reason': 'Uptrend momentum favors immediate entry'
+                    'entry_reason': 'Uptrend breakout or high-momentum continuation'
                 }
             return {
                 'entry_price': round(entry_price, 2 if is_xau else 5),
@@ -1578,12 +1679,12 @@ Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD i
             entry_price = current_price + pullback_buffer
             if current_resistance is not None:
                 entry_price = min(entry_price, current_resistance - entry_buffer)
-            if strong_breakout or high_momentum or current_price >= entry_price - entry_buffer:
+            if clean_breakout or (strong_breakout and high_momentum and tight_entry) or current_price >= entry_price - (entry_buffer * 0.5):
                 return {
                     'entry_price': round(current_price, 2 if is_xau else 5),
                     'entry_mode': 'MARKET',
                     'entry_status': 'ENTER_NOW',
-                    'entry_reason': 'Downtrend momentum favors immediate entry'
+                    'entry_reason': 'Downtrend breakout or high-momentum continuation'
                 }
             return {
                 'entry_price': round(entry_price, 2 if is_xau else 5),
@@ -1598,12 +1699,12 @@ Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD i
         else:
             entry_price = current_price + min(pullback_buffer, stop_loss and abs(current_price - stop_loss) * 0.25 or pullback_buffer)
 
-        if tight_entry or strong_breakout:
+        if clean_breakout or (tight_entry and high_momentum and strong_breakout):
             return {
                 'entry_price': round(current_price, 2 if is_xau else 5),
                 'entry_mode': 'MARKET',
                 'entry_status': 'ENTER_NOW',
-                'entry_reason': 'Market condition favors immediate entry'
+                'entry_reason': 'Breakout continuation setup'
             }
 
         return {
@@ -1768,25 +1869,11 @@ Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD i
             else:
                 return {"action": "HOLD", "reason": decision.get('reasoning', 'No signal')}
 
-        # Boost fallback confidence when patterns are confirmed
+        # Keep confidence truthful: never force low-confidence setups through the floor.
         if market_data.get('pattern_confirmed') and decision['action'] in ('BUY', 'SELL'):
-            if decision['confidence'] < 70:
-                decision['confidence'] = min(85, decision['confidence'] + 15)
-                suffix = "confirmed pattern boost"
-                decision['reasoning'] = f"{decision.get('reasoning','').strip()} | {suffix}".strip(' |')
-
-        # If AI confidence is conservative but both trend and higher-timeframe context align,
-        # promote confidence to the execution floor to avoid missing clean continuation setups.
-        if decision.get('action') in ('BUY', 'SELL') and decision.get('confidence', 0) < MIN_CONFIDENCE and not FORCE_TRADES:
-            if trend_aligned and (bias_aligned or clean_breakout):
-                decision['confidence'] = max(int(decision.get('confidence', 0)), MIN_CONFIDENCE)
-                decision['reasoning'] = (
-                    f"{decision.get('reasoning', '')} | alignment confidence boost"
-                ).strip(' |')
-
-        # Bypass confidence threshold when forcing trades
-        if decision['confidence'] < MIN_CONFIDENCE and not FORCE_TRADES:
-            return {"action": "HOLD", "reason": f"Confidence {decision['confidence']}% below threshold {MIN_CONFIDENCE}%"}
+            if decision['confidence'] >= MIN_CONFIDENCE:
+                decision['confidence'] = min(95, int(decision['confidence']) + 4)
+                decision['reasoning'] = f"{decision.get('reasoning', '').strip()} | confirmed pattern context".strip(' |')
 
         # Pause after a loss streak unless a clean breakout setup appears.
         action = decision.get('action')
@@ -1861,40 +1948,30 @@ Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD i
                     )
                 }
 
-        # Winrate gate: only take entries with enough confluence to justify execution.
-        quality_score = self._structure_quality_score(decision.get('action'), decision, market_data)
-        min_quality = QUALITY_GATE_BASE
-        if decision.get('confidence', 0) < QUALITY_GATE_CONFIDENCE_MIN:
-            min_quality += 1
-        if not market_data.get('pattern_confirmed', False):
-            min_quality += 1
-        clean_breakout = self._is_clean_breakout(decision.get('action'), market_data)
-        if QUALITY_GATE_REQUIRE_BREAKOUT and not clean_breakout:
-            min_quality += 1
-        if trade_style == 'scalping':
-            min_quality += 1
+        # Winrate gate: enforce confluence with transparent quality diagnostics.
+        quality_snapshot = self._setup_quality_snapshot(decision.get('action'), decision, market_data)
+        quality_score = int(quality_snapshot.get('score', 0))
+        min_quality = int(quality_snapshot.get('min_required', QUALITY_GATE_BASE))
 
-        trend = market_data.get('trend', 'NEUTRAL')
-        if decision.get('action') == 'BUY' and trend != 'UP' and not clean_breakout:
-            min_quality += 1
-        if decision.get('action') == 'SELL' and trend != 'DOWN' and not clean_breakout:
-            min_quality += 1
-
-        # Preserve quality, but avoid over-filtering when all directional context agrees.
-        if trend_aligned and (bias_aligned or clean_breakout):
-            min_quality = max(2, min_quality - 1)
+        if not FORCE_TRADES and quality_snapshot.get('hard_block'):
+            return {
+                "action": "HOLD",
+                "reason": quality_snapshot.get('hard_reason') or 'Hard quality block',
+                "quality": quality_snapshot
+            }
 
         if quality_score < min_quality:
             logger.info(
                 f"Quality gate blocked {decision.get('action')}: score={quality_score} min={min_quality} "
-                f"conf={decision.get('confidence', 0)} breakout={clean_breakout} pattern={market_data.get('pattern_confirmed', False)}"
+                f"flags={quality_snapshot.get('flags')}"
             )
             return {
                 "action": "HOLD",
                 "reason": (
                     f"Quality gate blocked {decision.get('action')} with score={quality_score} "
                     f"below min={min_quality}"
-                )
+                ),
+                "quality": quality_snapshot
             }
 
         logger.info(f"XAU trade detection: symbol={symbol} is_xau={is_xau}")
@@ -2241,6 +2318,7 @@ Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD i
             "current_resistance": market_data.get('current_resistance'),
             "support_distance": market_data.get('support_distance'),
             "resistance_distance": market_data.get('resistance_distance'),
+            "quality": quality_snapshot,
             "timestamp": datetime.now().isoformat()
         }
 
@@ -2254,19 +2332,19 @@ Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD i
                 gap = abs(float(planned_entry) - current_price)
                 if gap > max_gap:
                     logger.warning(
-                        f"XAU LIMIT entry too far from market ({gap / pip_size:.1f} pips) - forcing MARKET entry"
+                        f"XAU LIMIT entry too far from market ({gap / pip_size:.1f} pips) - rejecting immediate entry"
                     )
-                    geometry_distorted = True
-                    distortion_reasons.append('limit_gap_override')
-                    entry_plan['entry_price'] = round(current_price, 2)
-                    entry_plan['entry_mode'] = 'MARKET'
-                    entry_plan['entry_status'] = 'ENTER_NOW'
-                    entry_plan['entry_reason'] = (
-                        f"Limit gap capped at {XAU_MAX_LIMIT_ENTRY_GAP_PIPS} pips; switched to market"
-                    )
+                    return {
+                        "action": "HOLD",
+                        "reason": (
+                            f"Entry rejected: LIMIT gap {gap / pip_size:.1f} pips exceeds max "
+                            f"{XAU_MAX_LIMIT_ENTRY_GAP_PIPS:.1f} pips"
+                        )
+                    }
 
         if geometry_distorted and decision.get('action') in ('BUY', 'SELL') and not FORCE_TRADES:
-            quality_score = self._structure_quality_score(decision.get('action'), decision, market_data)
+            geometry_quality = self._setup_quality_snapshot(decision.get('action'), decision, market_data)
+            quality_score = int(geometry_quality.get('score', 0))
             if quality_score < 3:
                 logger.warning(
                     f"Rejecting distorted geometry trade: reasons={distortion_reasons} quality_score={quality_score}"
@@ -2276,7 +2354,8 @@ Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD i
                     "reason": (
                         f"Rejected distorted geometry ({','.join(distortion_reasons)}) "
                         f"with low structure score={quality_score}"
-                    )
+                    ),
+                    "quality": geometry_quality
                 }
             old_conf = int(decision.get('confidence', 0) or 0)
             decision['confidence'] = max(30, old_conf - 20)
@@ -2284,6 +2363,16 @@ Use the same JSON schema, keep reasoning complete but concise, and prefer HOLD i
                 f"{decision.get('reasoning', '')} | geometry distorted ({','.join(distortion_reasons)}) "
                 f"confidence {old_conf}->{decision['confidence']}"
             ).strip(' |')
+
+            # If distortion penalty drops confidence below threshold, block the trade.
+            if decision['confidence'] < MIN_CONFIDENCE and not FORCE_TRADES:
+                return {
+                    "action": "HOLD",
+                    "reason": (
+                        f"Entry rejected after geometry penalty: confidence {decision['confidence']}% "
+                        f"below threshold {MIN_CONFIDENCE}%"
+                    )
+                }
 
         trade_order['entry_price'] = entry_plan['entry_price']
         trade_order['entry_mode'] = entry_plan['entry_mode']

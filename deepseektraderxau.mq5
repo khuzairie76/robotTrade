@@ -33,6 +33,7 @@ input double   MaxXauStopPips   = 60.0;                      // Hard max stop di
 input double   MaxXauTakeProfitPips = 120.0;                 // Hard max TP distance for XAU (pips)
 input double   MaxXauEntryGapPips = 35.0;                    // Max pending entry gap from market for XAU (pips)
 input int      PendingOrderMaxMinutes = 45;                  // Auto-cancel untouched pending orders after N minutes
+input int      StartupEntryDelaySec = 90;                    // Delay new entries after EA attach/restart
 
 CTrade trade;
 CPositionInfo positionInfo;
@@ -41,6 +42,7 @@ COrderInfo orderInfo;
 datetime lastCheck     = 0;
 int      dailyTrades   = 0;
 double   currentEquity = 0;
+datetime g_startedAt   = 0;
 
 char   g_resultData[];
 string g_responseHeaders;
@@ -156,6 +158,7 @@ int OnInit()
 {
     g_tradeSymbol = ResolveTradeSymbol();
     SymbolSelect(g_tradeSymbol, true);
+    g_startedAt = TimeCurrent();
 
     EventSetTimer(60);
     trade.SetExpertMagicNumber(MagicNumber);
@@ -214,6 +217,23 @@ void RunAnalysisCycle(string source)
 
     // Clean up stale pending entries so the EA can request fresh setups.
     DeleteStalePendingOrders();
+    EnforceSingleEntryPolicy();
+
+    if(StartupEntryDelaySec > 0)
+    {
+        int sinceStart = (int)(TimeCurrent() - g_startedAt);
+        if(sinceStart >= 0 && sinceStart < StartupEntryDelaySec)
+        {
+            static datetime lastStartupDelayLog = 0;
+            if(TimeCurrent() - lastStartupDelayLog >= 30)
+            {
+                Print("Startup entry delay active: ", sinceStart, "/", StartupEntryDelaySec,
+                      " sec. Waiting before allowing new entries.");
+                lastStartupDelayLog = TimeCurrent();
+            }
+            return;
+        }
+    }
 
     string pnlCapReason = "";
     if(IsDailyPnLCapReached(pnlCapReason))
@@ -415,7 +435,6 @@ bool DeleteStalePendingOrders()
                     ulong ticket = orderInfo.Ticket();
                     if(trade.OrderDelete(ticket))
                     {
-            EnforceSingleEntryPolicy();
                         Print("Deleted stale pending order ticket: ", ticket,
                               " | Age: ", ageSec, " sec");
                         deleted = true;
@@ -781,6 +800,24 @@ void ProcessServerResponse(string response)
         Print("Entry Mode: ", entry_mode, " | Status: ", entry_status,
               " | Entry Price: ", DoubleToString(entryPrice, 5), " | Reason: ", entry_reason);
 
+    if(entry_mode == "" || entry_status == "" || entry_reason == "")
+    {
+        Print("Rejected signal: missing entry metadata (mode/status/reason). No trade executed.");
+        return;
+    }
+
+    if(entry_status == "PLACE_LIMIT" && entry_mode != "LIMIT")
+    {
+        Print("Rejected signal: PLACE_LIMIT without LIMIT mode. No trade executed.");
+        return;
+    }
+
+    if(entry_status == "ENTER_NOW" && entry_mode != "MARKET")
+    {
+        Print("Rejected signal: ENTER_NOW without MARKET mode. No trade executed.");
+        return;
+    }
+
     if(entry_status == "HOLD" || action == "HOLD")
     {
         if(HasPendingOrder())
@@ -819,6 +856,7 @@ void ExecuteTrade(string tradeOrderStr)
     double takeProfit  = StringToDouble(GetJSONValue(tradeOrderStr, "take_profit"));
     double confidence  = StringToDouble(GetJSONValue(tradeOrderStr, "confidence"));
     string entry_mode  = GetJSONValue(tradeOrderStr, "entry_mode");
+    string entry_status = GetJSONValue(tradeOrderStr, "entry_status");
     double entryPrice  = StringToDouble(GetJSONValue(tradeOrderStr, "entry_price"));
     string execution_profile = GetJSONValue(tradeOrderStr, "execution_profile");
     string reasoning   = GetJSONValue(tradeOrderStr, "reasoning");
@@ -845,6 +883,12 @@ void ExecuteTrade(string tradeOrderStr)
     if(volume <= 0 || stopLoss <= 0 || takeProfit <= 0)
     {
         Print("Invalid trade parameters - skipping");
+        return;
+    }
+
+    if(entry_status == "PLACE_LIMIT" && (entry_mode != "LIMIT" || entryPrice <= 0))
+    {
+        Print("Invalid PLACE_LIMIT signal (mode/price). Skipping trade.");
         return;
     }
 
