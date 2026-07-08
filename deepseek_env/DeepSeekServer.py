@@ -24,9 +24,9 @@ DEEPSEEK_BASE_URL = os.getenv('DEEPSEEK_BASE_URL', 'http://localhost:11434/v1')
 RISK_PER_TRADE = 0.003
 MAX_DAILY_TRADES = 20
 SERVER_PORT = 5000
-MIN_CONFIDENCE = 65  # Set to 0 for testing, 60 for live trading
-MAX_DAILY_LOSS = float(os.getenv('MAX_DAILY_LOSS', '150'))
-MAX_DAILY_PROFIT = float(os.getenv('MAX_DAILY_PROFIT', '300'))
+MIN_CONFIDENCE = 70  # Set to 0 for testing, 60 for live trading
+MAX_DAILY_LOSS = float(os.getenv('MAX_DAILY_LOSS', '1500'))
+MAX_DAILY_PROFIT = float(os.getenv('MAX_DAILY_PROFIT', '3000'))
 
 # XAU-specific sizing: XAUUSD uses 0.1 pip steps for risk distance.
 XAU_PIP_SIZE = 0.1
@@ -62,23 +62,26 @@ MAX_PRICE_DRIFT_VS_QUOTE = float(os.getenv('MAX_PRICE_DRIFT_VS_QUOTE', '0.03'))
 
 # Signal stability controls (without bar-close locking)
 SIGNAL_CONFIRMATION_REQUIRED = 2
-OPPOSITE_SIGNAL_COOLDOWN_SEC = 180
+OPPOSITE_SIGNAL_COOLDOWN_SEC = 300
 FLIP_MIN_CONFIDENCE_DELTA = 6
-FAST_TRACK_CONFIDENCE = 75
-FAST_TRACK_FLIP_CONFIDENCE = 82
-HIGH_CONFIDENCE_BYPASS = 90
+FAST_TRACK_CONFIDENCE = 80
+FAST_TRACK_FLIP_CONFIDENCE = 85
 
 # Model name - change to your Ollama model e.g. "deepseek-r1:7b" or "deepseek-coder"
 DEEPSEEK_MODEL = os.getenv('DEEPSEEK_MODEL', 'deepseek-r1:7b')
 AI_REQUEST_TIMEOUT_SEC = float(os.getenv('AI_REQUEST_TIMEOUT_SEC', '55'))
-AI_MAX_TOKENS = int(os.getenv('AI_MAX_TOKENS', '420'))
+AI_MAX_TOKENS = int(os.getenv('AI_MAX_TOKENS', '700'))
 AI_MAX_RETRIES = int(os.getenv('AI_MAX_RETRIES', '0'))
-# Keep decision responses short enough for local inference latency.
-AI_DECISION_MAX_TOKENS = int(os.getenv('AI_DECISION_MAX_TOKENS', '320'))
 # Force trading is disabled for live auto trading.
 FORCE_TRADES = False
 # Maximum lots when forcing trades (safety cap)
 MAX_FORCE_VOLUME = float(os.getenv('MAX_FORCE_VOLUME', '1.0'))
+# Martingale trade sizing when enabled after consecutive losses.
+MARTINGALE_ENABLED = True
+MARTINGALE_MULTIPLIER = 1.5
+MARTINGALE_MAX_LEVEL = 3
+MARTINGALE_MAX_VOLUME = float(os.getenv('MARTINGALE_MAX_VOLUME', '1.0'))
+
 # Pattern-based weighting model for historical trade outcomes
 pattern_scores = {}
 chart_style_scores = {}
@@ -253,6 +256,14 @@ class RiskManager:
         if symbol.endswith('JPY') or symbol.endswith('JPYUSD') or symbol.endswith('USDJPY'):
             return 0.01
         return 0.0001
+
+    @staticmethod
+    def apply_martingale_multiplier(position_size: float) -> float:
+        if not MARTINGALE_ENABLED or trading_state.get('consecutive_losses', 0) == 0:
+            return position_size
+        level = min(trading_state['consecutive_losses'], MARTINGALE_MAX_LEVEL)
+        adjusted = round(position_size * (MARTINGALE_MULTIPLIER ** level), 2)
+        return min(adjusted, MARTINGALE_MAX_VOLUME)
 
     @staticmethod
     def calculate_stop_loss(current_price, atr, direction, is_xau=False):
@@ -704,98 +715,102 @@ class DeepSeekTrader:
             return None
 
         ind = analysis['indicators']
+        mtf_prompt = ""
+        if mtf_context:
+            mtf_prompt = f"""
 
-        def _extract_confidence_from_text(text: str) -> int | None:
-            if not text:
-                return None
+    Multi-timeframe hierarchy (Dad/Mother/Baby/Trigger):
+    Dad (D1): {mtf_context.get('dad')}
+    Mother (H4): {mtf_context.get('mother')}
+    Baby (H1): {mtf_context.get('baby')}
+    Trigger (M15): {mtf_context.get('trigger')}
+    Higher-timeframe bias: {mtf_context.get('higher_bias')}
+    Breakout status: {mtf_context.get('breakout')}
+    Range setup: {mtf_context.get('range_setup')}
+    """
 
-            # Prefer explicit "confidence" mentions over generic percentages.
-            match = re.search(r"confidence[^0-9]{0,20}(\d{1,3})(?:\s*%)?", text, re.IGNORECASE)
-            if not match:
-                match = re.search(r"\b(\d{1,3})\s*%", text)
-            if not match:
-                return None
+        prompt = f"""You are a professional XAUUSD trading analyst.
+Analyze the following market data and return ONLY a valid JSON object with no additional text.
+Keep reasoning short (max 140 chars).
 
-            try:
-                value = int(match.group(1))
-            except Exception:
-                return None
+Symbol: {analysis['symbol']}
+Timeframe: {analysis['timeframe']}
+Current Price: {analysis['current_price']}
+Short-term Trend: {analysis['trend']}
+Market Structure: {analysis['structure']}
+Trade Style: {analysis['trade_style']}
+Change of Character: {analysis['change_of_character']}
+Pattern: {analysis['pattern']}
+Pattern Confirmed: {analysis['pattern_confirmed']}
+Pattern Reason: {analysis['pattern_reason']}
+Support Levels: {analysis['support_levels']}
+Resistance Levels: {analysis['resistance_levels']}
+Current Support: {analysis['current_support']}
+Current Resistance: {analysis['current_resistance']}
+Support Distance: {analysis['support_distance']}
+Resistance Distance: {analysis['resistance_distance']}
 
-            return max(0, min(100, value))
+Indicators:
+- RSI(14): {ind['RSI']}
+- CCI(14): {analysis['indicators'].get('CCI', 0)}
+- MACD: {ind['MACD']} | Signal: {ind['MACD_signal']}
+- SMA10: {ind['SMA_10']} | SMA20: {ind['SMA_20']} | SMA50: {ind['SMA_50']}
+- EMA50: {ind['EMA_50']} | EMA100: {ind['EMA_100']}
+- Stochastic K: {ind['stoch_k']} | D: {ind['stoch_d']}
+- Momentum(5): {ind['momentum']}
+- Bollinger Upper: {ind['BB_upper']} | Lower: {ind['BB_lower']}
+- ATR(14): {ind['ATR']}
+- Volume Ratio: {ind['volume_ratio']}
+{mtf_prompt}
 
-        def _build_prompt(compact: bool = False) -> str:
-            mtf_line = ""
-            if mtf_context:
-                mtf_line = (
-                    f" mtf_bias={mtf_context.get('higher_bias')}"
-                    f" breakout={mtf_context.get('breakout')}"
-                    f" range={mtf_context.get('range_setup')}"
-                )
+Use the attached candlestick-pattern rules to decide trade direction.
+Patterns include: 3 Black Crows, 3 White Soldiers, Bullish/Bearish Engulfing, Morning/Evening Star, Morning/Evening Doji.
+Consider support and resistance levels, the current market structure, and any bullish or bearish change of character.
+Use Dad(D1) and Mother(H4) as directional bias, then Baby(H1) and Trigger(M15) for entries.
+Prefer confirmed support/resistance breakouts with momentum and volume.
+In ranging charts, allow buy near support and sell near resistance with oscillator confirmation.
+Avoid new entries when price is very close to a strong support/resistance level unless breakout is confirmed.
+If the chart is in a strong trend and the stop loss is reasonable, favor holding for larger profit rather than taking a small target.
+Label trades as scalping, daytrade, or swing based on volatility and the current ATR range.
+For XAUUSD, prefer stop distances in the 30-60 pip range for confirmed patterns and scale TP to 1.2-2.0 risk-reward based on structure.
+Use RSI/CCI confirmation before increasing confidence or taking larger position size.
+Try to avoid likely stop loss regions and hold strong trend continuation trades when the entry fits structure.
 
-            if compact:
-                return (
-                    "Return ONLY one line in this exact format (no extra text): "
-                    "ACTION|CONFIDENCE|SL_PIPS|TP_PIPS|RR|RISK|REASON. "
-                    "ACTION must be BUY/SELL/HOLD. "
-                    f"sym={analysis['symbol']} tf={analysis['timeframe']} px={analysis['current_price']} "
-                    f"trend={analysis['trend']} struct={analysis['structure']} style={analysis['trade_style']} "
-                    f"rsi={ind['RSI']} macd={ind['MACD']} macds={ind['MACD_signal']} atr={ind['ATR']}"
-                    f"{mtf_line}. "
-                    "Rules: action in BUY/SELL/HOLD; HOLD if confidence<60; XAU stop 20-70 pips; "
-                    "tp near 1.2-2.0R; REASON <= 50 chars."
-                )
+Your JSON must include:
+- action: BUY, SELL or HOLD
+- confidence: integer 0-100
+- reasoning: brief explanation
+- risk_assessment: low, medium, or high
+- suggested_risk_reward: float
+- suggested_stop_loss_pips: integer
+- suggested_take_profit_pips: integer
 
-            return (
-                "Return ONLY one line in this exact format (no extra text): "
-                "ACTION|CONFIDENCE|SL_PIPS|TP_PIPS|RR|RISK|REASON. "
-                "ACTION must be BUY/SELL/HOLD. "
-                f"symbol={analysis['symbol']} timeframe={analysis['timeframe']} price={analysis['current_price']} "
-                f"trend={analysis['trend']} structure={analysis['structure']} style={analysis['trade_style']} "
-                f"choch={analysis['change_of_character']} pattern={analysis['pattern']} "
-                f"pattern_confirmed={analysis['pattern_confirmed']} "
-                f"support_dist={analysis['support_distance']} resistance_dist={analysis['resistance_distance']} "
-                f"rsi={ind['RSI']} cci={analysis['indicators'].get('CCI', 0)} macd={ind['MACD']} "
-                f"macd_signal={ind['MACD_signal']} atr={ind['ATR']} vol_ratio={ind['volume_ratio']}"
-                f"{mtf_line}. "
-                "Rules: action BUY/SELL/HOLD; if confidence<60 prefer HOLD; "
-                "for XAU keep stop 20-70 pips and TP around 1.2-2.0R; REASON <= 60 chars."
-            )
+Use market structure and indicator context to decide whether a smaller TP with earlier exit is better than the usual target.
+Return this exact JSON structure (no markdown, no extra text):
+{{
+  "action": "BUY" or "SELL" or "HOLD",
+  "confidence": <integer 0-100>,
+  "reasoning": "<brief reason>",
+  "risk_assessment": "low" or "medium" or "high",
+  "suggested_risk_reward": <float, e.g. 1.5>,
+  "suggested_stop_loss_pips": <int>,
+  "suggested_take_profit_pips": <int>,
+}}"""
 
         try:
             started_at = time.monotonic()
-            effective_max_tokens = max(160, min(AI_MAX_TOKENS, AI_DECISION_MAX_TOKENS))
-            retry_max_tokens = min(900, max(AI_MAX_TOKENS, AI_DECISION_MAX_TOKENS))
-            if retry_max_tokens <= effective_max_tokens:
-                retry_max_tokens = min(900, effective_max_tokens + 160)
-
-            def _call_model(prompt_text: str, token_budget: int):
-                one_shot_client = client.with_options(
-                    timeout=AI_REQUEST_TIMEOUT_SEC,
-                    max_retries=0,
-                )
-                return one_shot_client.chat.completions.create(
-                    model=DEEPSEEK_MODEL,
-                    messages=[
-                        {"role": "system", "content": "Output exactly one terse line in requested format. No chain-of-thought."},
-                        {"role": "user", "content": prompt_text}
-                    ],
-                    temperature=0.1,
-                    max_tokens=token_budget,
-                    extra_body={"think": False},
-                )
-
-            response = _call_model(_build_prompt(compact=False), effective_max_tokens)
-
-            finish_reason = response.choices[0].finish_reason if response.choices else None
-            logger.info(f"Finish reason: {finish_reason}")
-
-            if finish_reason == 'length':
-                logger.warning(
-                    f"AI output truncated at {effective_max_tokens} tokens; retrying with compact prompt and budget={retry_max_tokens}"
-                )
-                response = _call_model(_build_prompt(compact=True), retry_max_tokens)
-                finish_reason = response.choices[0].finish_reason if response.choices else None
-                logger.info(f"Finish reason after compact retry: {finish_reason}")
+            # Enforce no retries per request to avoid stretching past MT5's HTTP wait window.
+            one_shot_client = client.with_options(
+                timeout=AI_REQUEST_TIMEOUT_SEC,
+                max_retries=0,
+            )
+            response = one_shot_client.chat.completions.create(
+                model=DEEPSEEK_MODEL,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.1,   # Low temp for consistent structured output
+                max_tokens=AI_MAX_TOKENS,
+            )
+            logger.info(f"Finish reason: {response.choices[0].finish_reason}")
 
             if not response.choices:
                 logger.error("No choices in response")
@@ -814,26 +829,7 @@ class DeepSeekTrader:
 
             if not raw:
                 logger.error("Both content and reasoning are empty")
-                trend = str(analysis.get('trend', 'DOWN')).upper()
-                action = 'HOLD'
-                confidence = 55
-                if trend == 'UP':
-                    action = 'BUY'
-                    confidence = 62
-                elif trend == 'DOWN':
-                    action = 'SELL'
-                    confidence = 62
-
-                # Keep this in AI path to avoid unnecessary rule fallback churn on empty model payloads.
-                return {
-                    'action': action,
-                    'confidence': confidence,
-                    'reasoning': 'AI empty payload fallback',
-                    'risk_assessment': 'medium',
-                    'suggested_risk_reward': 1.5,
-                    'suggested_stop_loss_pips': 30,
-                    'suggested_take_profit_pips': 45,
-                }
+                return None
 
             raw = raw.strip()
             safe_preview = str(raw[:300]).encode('ascii', errors='replace').decode('ascii')
@@ -846,56 +842,22 @@ class DeepSeekTrader:
                     raw = raw[4:]
             raw = raw.strip()
 
-            # Parse preferred one-line pipe format first; fallback to JSON extraction if model deviates.
             decision = None
-            line = raw.splitlines()[0].strip() if raw else ""
-            if '|' in line:
-                parts = [p.strip() for p in line.split('|', 6)]
-                if len(parts) == 7:
-                    decision = {
-                        'action': parts[0],
-                        'confidence': int(float(parts[1])) if parts[1] else 55,
-                        'suggested_stop_loss_pips': float(parts[2]) if parts[2] else 30,
-                        'suggested_take_profit_pips': float(parts[3]) if parts[3] else 45,
-                        'suggested_risk_reward': float(parts[4]) if parts[4] else 1.5,
-                        'risk_assessment': parts[5] or 'medium',
-                        'reasoning': parts[6] or 'AI terse output'
-                    }
+            try:
+                decision = json.loads(raw)
+            except json.JSONDecodeError:
+                match = re.search(r"\{.*\}", raw, re.DOTALL)
+                if match:
+                    logger.info("Attempting to parse JSON from extracted object")
+                    decision = json.loads(match.group(0))
+                else:
+                    raise
 
-            if decision is None:
-                try:
-                    decision = json.loads(raw)
-                except json.JSONDecodeError:
-                    match = re.search(r"\{.*\}", raw, re.DOTALL)
-                    if match:
-                        logger.info("Attempting to parse JSON from extracted object")
-                        decision = json.loads(match.group(0))
-                    else:
-                        match_action = re.search(r"\b(BUY|SELL|HOLD)\b", raw, re.IGNORECASE)
-                        parsed_conf = _extract_confidence_from_text(raw)
-                        if match_action:
-                            decision = {
-                                'action': match_action.group(1).upper(),
-                                'confidence': parsed_conf if parsed_conf is not None else 55,
-                                'reasoning': 'Recovered from terse/non-JSON model output',
-                                'risk_assessment': 'medium',
-                                'suggested_risk_reward': 1.5,
-                                'suggested_stop_loss_pips': 30,
-                                'suggested_take_profit_pips': 45,
-                            }
-                        else:
-                            raise
-
-            if 'action' not in decision:
-                logger.warning(f"AI response missing action key: {decision}")
+            # Validate required fields
+            required = {"action", "confidence", "reasoning", "risk_assessment", "suggested_risk_reward", "suggested_stop_loss_pips", "suggested_take_profit_pips"}
+            if not required.issubset(decision.keys()):
+                logger.warning(f"AI response missing fields: {decision}")
                 return None
-
-            decision.setdefault('confidence', 55)
-            decision.setdefault('reasoning', 'AI returned partial decision')
-            decision.setdefault('risk_assessment', 'medium')
-            decision.setdefault('suggested_risk_reward', 1.5)
-            decision.setdefault('suggested_stop_loss_pips', 30)
-            decision.setdefault('suggested_take_profit_pips', 45)
 
             # Normalise action to uppercase
             decision["action"] = decision["action"].upper()
@@ -935,27 +897,10 @@ class DeepSeekTrader:
             )
             return decision
 
-        except (json.JSONDecodeError, ValueError) as e:
+        except json.JSONDecodeError as e:
             safe_raw = str(raw).encode('ascii', errors='replace').decode('ascii')
             logger.error(f"Failed to parse AI JSON response: {e} | raw: {safe_raw[:1200]}")
-            trend = str(analysis.get('trend', 'DOWN')).upper()
-            action = 'HOLD'
-            confidence = 55
-            if trend == 'UP':
-                action = 'BUY'
-                confidence = 62
-            elif trend == 'DOWN':
-                action = 'SELL'
-                confidence = 62
-            return {
-                'action': action,
-                'confidence': confidence,
-                'reasoning': 'AI parse fallback',
-                'risk_assessment': 'medium',
-                'suggested_risk_reward': 1.5,
-                'suggested_stop_loss_pips': 30,
-                'suggested_take_profit_pips': 45,
-            }
+            return None
         except Exception as e:
             logger.error(f"AI call failed (timeout={AI_REQUEST_TIMEOUT_SEC}s, retries=0): {e}")
             return None
@@ -1073,11 +1018,6 @@ class DeepSeekTrader:
         if action not in ('BUY', 'SELL'):
             return decision
 
-        confidence = int(decision.get('confidence', 0) or 0)
-        if confidence >= HIGH_CONFIDENCE_BYPASS:
-            decision['reasoning'] = f"{decision.get('reasoning', '')} | high-confidence bypass".strip(' |')
-            return decision
-
         higher_bias = mtf_context.get('higher_bias', 'NEUTRAL')
         breakout = mtf_context.get('breakout', {})
         range_setup = mtf_context.get('range_setup', {})
@@ -1129,10 +1069,6 @@ class DeepSeekTrader:
             return decision
         is_scalp = decision.get('execution_profile') == 'SCALP'
         confidence = int(decision.get('confidence', 0) or 0)
-
-        if confidence >= HIGH_CONFIDENCE_BYPASS:
-            decision['reasoning'] = f"{decision.get('reasoning', '')} | high-confidence bypass".strip(' |')
-            return decision
 
         trend = (market_data or {}).get('trend', 'NEUTRAL')
         resolved_mtf = mtf_context or (market_data or {}).get('mtf_context') or {}
@@ -1511,10 +1447,6 @@ class DeepSeekTrader:
     def execute_trade_decision(self, decision: dict, market_data: dict, equity: float) -> dict:
         forced = False
         is_scalp_profile = decision.get('execution_profile') == 'SCALP'
-        high_confidence_bypass = (
-            decision.get('action') in ('BUY', 'SELL') and
-            int(decision.get('confidence', 0) or 0) >= HIGH_CONFIDENCE_BYPASS
-        )
 
         reset_daily_state_if_needed(equity)
         update_daily_equity_pnl(equity)
@@ -1540,14 +1472,14 @@ class DeepSeekTrader:
                 return {"action": "HOLD", "reason": decision.get('reasoning', 'No signal')}
 
         # Boost fallback confidence when patterns are confirmed
-        if market_data.get('pattern_confirmed') and decision['action'] in ('BUY', 'SELL') and not high_confidence_bypass:
+        if market_data.get('pattern_confirmed') and decision['action'] in ('BUY', 'SELL'):
             if decision['confidence'] < 70:
                 decision['confidence'] = min(85, decision['confidence'] + 15)
                 suffix = "confirmed pattern boost"
                 decision['reasoning'] = f"{decision.get('reasoning','').strip()} | {suffix}".strip(' |')
 
         # Bypass confidence threshold when forcing trades
-        if decision['confidence'] < MIN_CONFIDENCE and not FORCE_TRADES and not high_confidence_bypass:
+        if decision['confidence'] < MIN_CONFIDENCE and not FORCE_TRADES:
             return {"action": "HOLD", "reason": f"Confidence {decision['confidence']}% below threshold {MIN_CONFIDENCE}%"}
 
         current_price = market_data['current_price']
@@ -1638,6 +1570,8 @@ class DeepSeekTrader:
             confirmed=market_data.get('pattern_confirmed', False),
             confidence=decision.get('confidence', 0)
         )
+        position_size = self.risk_manager.apply_martingale_multiplier(position_size)
+
         # Do not allow zero-volume trades if stop loss distance is extremely large.
         if position_size <= 0:
             logger.warning(f"Position size calculated as {position_size}; using minimum lot 0.01")
@@ -1928,7 +1862,8 @@ class DeepSeekTrader:
             confirmed=market_data.get('pattern_confirmed', False),
             confidence=decision.get('confidence', 0)
         )
-        position_size = min(base_position_size, max_volume_by_risk)
+        martingale_position_size = self.risk_manager.apply_martingale_multiplier(base_position_size)
+        position_size = min(martingale_position_size, max_volume_by_risk)
 
         # If minimum tradable lot would violate max risk, skip the trade.
         assumed_min_lot = 0.01
@@ -1944,6 +1879,11 @@ class DeepSeekTrader:
                     "reason": "Stop too wide for 0.5% risk cap at minimum lot"
                 }
             position_size = assumed_min_lot
+
+        if martingale_position_size > max_volume_by_risk:
+            logger.info(
+                f"Martingale clipped by risk cap: {martingale_position_size:.4f} -> {position_size:.4f} lots"
+            )
 
         # Keep a sensible precision for MT5 volume handling.
         position_size = round(position_size, 2)
